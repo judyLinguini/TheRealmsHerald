@@ -55,6 +55,8 @@ export default function NpcsModule({
   const { notify } = useToast();
   const npcs = campaign.worldEntities.npcs;
   const relationships = campaign.worldEntities.relationships;
+  const atlasFactions = campaign.worldAtlas.factions;
+  const atlasKingdoms = campaign.worldAtlas.kingdoms;
 
   const [query, setQuery] = useState('');
   const [kingdomFilter, setKingdomFilter] = useState('all');
@@ -65,7 +67,9 @@ export default function NpcsModule({
   const [selectedId, setSelectedId] = useState<string | null>(npcs[0]?.id ?? null);
   const [draft, setDraft] = useState<NpcDraft>(() => {
     const firstNpc = npcs[0];
-    return firstNpc ? toNpcDraft(firstNpc) : createBlankNpcDraft();
+    return firstNpc
+      ? toNpcDraft(firstNpc, atlasFactions)
+      : createBlankNpcDraft(atlasFactions[0]?.id);
   });
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
 
@@ -97,12 +101,12 @@ export default function NpcsModule({
 
   function selectNpc(npc: WorldNpcEntity): void {
     setSelectedId(npc.id);
-    setDraft(toNpcDraft(npc));
+    setDraft(toNpcDraft(npc, atlasFactions));
   }
 
   function startNewNpc(): void {
     setSelectedId(null);
-    setDraft(createBlankNpcDraft());
+    setDraft(createBlankNpcDraft(atlasFactions[0]?.id));
   }
 
   async function persistNpcs(
@@ -139,6 +143,17 @@ export default function NpcsModule({
       notify(pickLocale(locale, 'Ingresa un nombre para el PNJ.', 'Enter an NPC name.'), 'error');
       return;
     }
+    if (draft.factionIds.length === 0) {
+      notify(
+        pickLocale(
+          locale,
+          'Cada PNJ debe pertenecer al menos a 1 facción registrada.',
+          'Each NPC must belong to at least 1 registered faction.',
+        ),
+        'error',
+      );
+      return;
+    }
 
     const nowIso = new Date().toISOString();
     const tags = draft.tagsText
@@ -146,13 +161,19 @@ export default function NpcsModule({
       .map((item) => item.trim())
       .filter(Boolean)
       .slice(0, 20);
+    const selectedFactions = atlasFactions.filter((f) => draft.factionIds.includes(f.id));
+    const primaryFactionName = selectedFactions[0]?.name ?? draft.faction.trim();
+    const kingdomIdSet = new Set(selectedFactions.flatMap((f) => f.kingdomIds));
+    const primaryKingdomName =
+      atlasKingdoms.find((k) => kingdomIdSet.has(k.id))?.name ?? draft.kingdom.trim();
 
     const record: WorldNpcEntity = {
       id: draft.id,
       name: trimmedName,
       role: draft.role.trim(),
-      faction: draft.faction.trim(),
-      kingdom: draft.kingdom.trim(),
+      factionIds: [...draft.factionIds],
+      faction: primaryFactionName,
+      kingdom: primaryKingdomName,
       domain: draft.domain.trim(),
       location: draft.location.trim(),
       disposition: draft.disposition,
@@ -191,7 +212,7 @@ export default function NpcsModule({
     );
 
     setSelectedId(record.id);
-    setDraft(toNpcDraft(record));
+    setDraft(toNpcDraft(record, atlasFactions));
     notify(
       pickLocale(locale, `PNJ "${record.name}" guardado.`, `NPC "${record.name}" saved.`),
       'success',
@@ -226,7 +247,9 @@ export default function NpcsModule({
     setDeleteDialogOpen(false);
     const fallback = nextNpcs[0] ?? null;
     setSelectedId(fallback?.id ?? null);
-    setDraft(fallback ? toNpcDraft(fallback) : createBlankNpcDraft());
+    setDraft(
+      fallback ? toNpcDraft(fallback, atlasFactions) : createBlankNpcDraft(atlasFactions[0]?.id),
+    );
     notify(pickLocale(locale, 'PNJ eliminado.', 'NPC deleted.'), 'info');
   }
 
@@ -509,6 +532,8 @@ export default function NpcsModule({
             <NpcDetailForm
               draft={draft}
               isExisting={Boolean(selectedNpc)}
+              factions={atlasFactions}
+              kingdoms={atlasKingdoms}
               linkedRelations={linkedRelations}
               locale={locale}
               onChange={setDraft}

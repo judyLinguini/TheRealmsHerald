@@ -5,6 +5,13 @@ import {
 } from '@core/characters/npcRegistry';
 import { CharactersStateSchema } from '@core/characters/sheetIntegrity';
 import { validateSafeImageUrl } from '@core/security/securityGuards';
+import {
+  PublicOpinionStateSchema,
+  createStarterPublicOpinionState,
+} from '@core/world/publicOpinionEngine';
+import { SecretsStateSchema, createStarterSecretsState } from '@core/world/secretsEngine';
+import { TimelineStateSchema, createStarterTimelineState } from '@core/world/timelineEngine';
+import { WorldAtlasStateSchema, createStarterWorldAtlas } from '@core/world/worldAtlas';
 
 export const CURRENT_SCHEMA_VERSION = 1 as const;
 
@@ -189,6 +196,10 @@ export const CampaignSchema = z.object({
   rumors: RumorsStateSchema,
   characters: CharactersStateSchema.default({ sheets: [], customTemplates: [] }),
   worldEntities: WorldEntitiesStateSchema.default({ npcs: [], relationships: [] }),
+  worldAtlas: WorldAtlasStateSchema.default(() => createStarterWorldAtlas()),
+  timeline: TimelineStateSchema.default(() => createStarterTimelineState()),
+  publicOpinion: PublicOpinionStateSchema.default(() => createStarterPublicOpinionState()),
+  secrets: SecretsStateSchema.default(() => createStarterSecretsState()),
   editorialInbox: z.array(EditorialDraftSchema).max(100).default([]),
   actionLog: z.array(ActionLogEntrySchema).max(500).default([]),
   createdAt: z.string(),
@@ -317,6 +328,10 @@ export function createDefaultCampaign(name: string = 'Crónica de Vado Verde'): 
       npcs: createStarterCampaignNpcs(nowIso),
       relationships: [],
     },
+    worldAtlas: createStarterWorldAtlas(nowIso),
+    timeline: createStarterTimelineState(nowIso),
+    publicOpinion: createStarterPublicOpinionState(nowIso),
+    secrets: createStarterSecretsState(nowIso),
     editorialInbox: [],
     actionLog: [
       {

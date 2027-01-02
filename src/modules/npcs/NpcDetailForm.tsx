@@ -1,4 +1,4 @@
-import { Link2, Lock, MonitorPlay, Newspaper, Save, Trash2 } from 'lucide-react';
+import { Link2, Lock, MonitorPlay, Newspaper, Save, Shield, Trash2 } from 'lucide-react';
 import type {
   NpcDisposition,
   NpcStatus,
@@ -6,11 +6,17 @@ import type {
   WorldRelationship,
 } from '@core/characters/npcRegistry';
 import { pickLocale, type SupportedLocale } from '@core/i18n/translations';
+import {
+  resolveKingdomNamesForFactionIds,
+  type WorldFaction,
+  type WorldKingdom,
+} from '@core/world/worldAtlas';
 
 export interface NpcDraft {
   readonly id: string;
   readonly name: string;
   readonly role: string;
+  readonly factionIds: string[];
   readonly faction: string;
   readonly kingdom: string;
   readonly domain: string;
@@ -26,6 +32,8 @@ export interface NpcDraft {
 interface NpcDetailFormProps {
   readonly draft: NpcDraft;
   readonly isExisting: boolean;
+  readonly factions: readonly WorldFaction[];
+  readonly kingdoms: readonly WorldKingdom[];
   readonly linkedRelations: readonly WorldRelationship[];
   readonly locale: SupportedLocale;
   readonly onChange: (updater: (prev: NpcDraft) => NpcDraft) => void;
@@ -35,11 +43,19 @@ interface NpcDetailFormProps {
   readonly onSendToPress: () => void;
 }
 
-export function toNpcDraft(npc: WorldNpcEntity): NpcDraft {
+export function toNpcDraft(npc: WorldNpcEntity, factions: readonly WorldFaction[]): NpcDraft {
+  const matchedIds =
+    npc.factionIds.length > 0
+      ? [...npc.factionIds]
+      : factions
+          .filter((f) => f.name.trim().toLowerCase() === npc.faction.trim().toLowerCase())
+          .map((f) => f.id);
+
   return {
     id: npc.id,
     name: npc.name,
     role: npc.role,
+    factionIds: matchedIds,
     faction: npc.faction,
     kingdom: npc.kingdom,
     domain: npc.domain,
@@ -53,11 +69,12 @@ export function toNpcDraft(npc: WorldNpcEntity): NpcDraft {
   };
 }
 
-export function createBlankNpcDraft(): NpcDraft {
+export function createBlankNpcDraft(defaultFactionId?: string): NpcDraft {
   return {
     id: `npc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     name: '',
     role: '',
+    factionIds: defaultFactionId ? [defaultFactionId] : [],
     faction: '',
     kingdom: '',
     domain: '',
@@ -74,6 +91,8 @@ export function createBlankNpcDraft(): NpcDraft {
 export function NpcDetailForm({
   draft,
   isExisting,
+  factions,
+  kingdoms,
   linkedRelations,
   locale,
   onChange,
@@ -82,6 +101,29 @@ export function NpcDetailForm({
   onProjectPublic,
   onSendToPress,
 }: NpcDetailFormProps) {
+  const derivedKingdomNames = resolveKingdomNamesForFactionIds(
+    draft.factionIds,
+    factions,
+    kingdoms,
+  );
+
+  function toggleFaction(factionId: string): void {
+    onChange((prev) => {
+      const exists = prev.factionIds.includes(factionId);
+      const nextIds = exists
+        ? prev.factionIds.filter((id) => id !== factionId)
+        : [...prev.factionIds, factionId];
+      const primaryFaction = factions.find((f) => f.id === nextIds[0]);
+      const nextKingdoms = resolveKingdomNamesForFactionIds(nextIds, factions, kingdoms);
+      return {
+        ...prev,
+        factionIds: nextIds,
+        faction: primaryFaction?.name ?? prev.faction,
+        kingdom: nextKingdoms[0] ?? prev.kingdom,
+      };
+    });
+  }
+
   return (
     <form onSubmit={onSave} className="mx-auto max-w-4xl space-y-5">
       <section className="surface-raised rounded-md p-5">
@@ -147,33 +189,56 @@ export function NpcDetailForm({
           </div>
         </div>
 
-        <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-4">
-          <div>
-            <label htmlFor="npc-faction" className="mb-1 block text-xs text-[var(--ui-text-secondary)]">
-              {pickLocale(locale, 'Facción', 'Faction')}
-            </label>
-            <input
-              id="npc-faction"
-              type="text"
-              value={draft.faction}
-              onChange={(e) => onChange((p) => ({ ...p, faction: e.target.value }))}
-              placeholder="Ej: Guardia de Vado Verde"
-              className="surface-recessed w-full rounded px-2.5 py-1.5 text-xs text-[var(--ui-text)]"
-            />
+        {/* Mandatory Faction assignment (>=1) derived from registered Atlas Kingdoms */}
+        <div className="mt-4 rounded border border-[var(--ui-border-strong)] bg-[var(--ui-surface)] p-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--ui-text)]">
+              <Shield className="h-3.5 w-3.5 text-[var(--ui-accent)]" strokeWidth={1.75} />
+              {pickLocale(
+                locale,
+                'Facciones asociadas (obligatorio al menos 1) *',
+                'Associated factions (at least 1 required) *',
+              )}
+            </span>
+            <span className="font-mono-tech text-[11px] text-[var(--ui-text-secondary)]">
+              {pickLocale(locale, 'Reinos derivados:', 'Derived kingdoms:')}{' '}
+              <strong className="text-[var(--ui-accent)]">
+                {derivedKingdomNames.join(', ') || draft.kingdom || 'Sin asignar'}
+              </strong>
+            </span>
           </div>
-          <div>
-            <label htmlFor="npc-kingdom" className="mb-1 block text-xs text-[var(--ui-text-secondary)]">
-              {pickLocale(locale, 'Reino / Nación', 'Kingdom / Nation')}
-            </label>
-            <input
-              id="npc-kingdom"
-              type="text"
-              value={draft.kingdom}
-              onChange={(e) => onChange((p) => ({ ...p, kingdom: e.target.value }))}
-              placeholder="Ej: Reino de Valoria"
-              className="surface-recessed w-full rounded px-2.5 py-1.5 text-xs text-[var(--ui-text)]"
-            />
+
+          <div className="mt-2.5 flex flex-wrap gap-1.5">
+            {factions.map((fac) => {
+              const active = draft.factionIds.includes(fac.id);
+              return (
+                <button
+                  key={fac.id}
+                  type="button"
+                  onClick={() => toggleFaction(fac.id)}
+                  className={`rounded border px-2.5 py-1 text-xs transition-colors duration-250 ${
+                    active
+                      ? 'border-[var(--ui-accent)] bg-[var(--ui-accent)]/15 font-semibold text-[var(--ui-accent-hover)]'
+                      : 'border-[var(--ui-border)] bg-[var(--ui-input)] text-[var(--ui-text-secondary)] hover:border-[var(--ui-border-strong)]'
+                  }`}
+                >
+                  {fac.name}
+                </button>
+              );
+            })}
           </div>
+          {draft.factionIds.length === 0 && (
+            <p className="mt-2 text-[11px] text-[var(--ui-warning)]">
+              {pickLocale(
+                locale,
+                'Selecciona al menos una facción registrada (puedes crear nuevas en Atlas y Mapa del Mundo).',
+                'Select at least one registered faction (create new ones in World Atlas & Map).',
+              )}
+            </p>
+          )}
+        </div>
+
+        <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
           <div>
             <label htmlFor="npc-domain" className="mb-1 block text-xs text-[var(--ui-text-secondary)]">
               {pickLocale(locale, 'Dominio / Provincia', 'Domain / Region')}
@@ -312,8 +377,8 @@ export function NpcDetailForm({
           <p className="mt-2 text-xs text-[var(--ui-text-muted)]">
             {pickLocale(
               locale,
-              'Aún ningún PJ está vinculado a este PNJ. Puedes enlazarlo desde el Gestor de Fichas buscando por reino, dominio, facción o nombre.',
-              'No PC is linked to this NPC yet. Link them from Character Sheets by searching kingdom, domain, faction, or name.',
+              'Aún ningún PJ está vinculado a este PNJ. Puedes enlazarlo desde el Gestor de Fichas.',
+              'No PC is linked to this NPC yet. Link them from Character Sheets.',
             )}
           </p>
         ) : (

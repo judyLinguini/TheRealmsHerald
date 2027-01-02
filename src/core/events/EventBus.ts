@@ -61,6 +61,34 @@ export interface DomainEventMap {
     readonly domain: string;
     readonly action: 'created' | 'updated' | 'deleted' | 'preloaded';
   };
+  'world.atlas.updated': {
+    readonly campaignId: string;
+    readonly kingdomsCount: number;
+    readonly factionsCount: number;
+    readonly pinsCount: number;
+    readonly territoriesCount: number;
+  };
+  'timeline.event.logged': {
+    readonly campaignId: string;
+    readonly eventId: string;
+    readonly title: string;
+    readonly dateIso: string;
+    readonly scope: 'event' | 'player' | 'world';
+  };
+  'opinion.changed': {
+    readonly campaignId: string;
+    readonly targetType: 'kingdom' | 'faction' | 'domain';
+    readonly targetName: string;
+    readonly reputation: number;
+    readonly notoriety: number;
+  };
+  'secret.revealed': {
+    readonly campaignId: string;
+    readonly secretId: string;
+    readonly title: string;
+    readonly status: 'revealed_party' | 'public_world';
+    readonly dateIso: string;
+  };
 }
 
 export type DomainEventName = keyof DomainEventMap;

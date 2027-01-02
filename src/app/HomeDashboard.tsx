@@ -7,6 +7,7 @@ import {
   CalendarClock,
   ChevronDown,
   CloudLightning,
+  Compass,
   Crown,
   Ear,
   GitBranch,
@@ -48,6 +49,7 @@ const MODULE_ICONS: Record<ModuleId, typeof Newspaper> = {
   documents: ScrollText,
   flyers: Megaphone,
   items: Backpack,
+  atlas: Compass,
   timeline: CalendarClock,
   factions: Crown,
   consequences: GitBranch,
@@ -133,7 +135,7 @@ export function HomeDashboard({
     press: true,
     live: true,
     characters: true,
-    world: false,
+    world: true,
   });
   const [showLedgerModal, setShowLedgerModal] = useState(false);
 

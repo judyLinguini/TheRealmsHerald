@@ -503,6 +503,7 @@ function resolveOrCreateNpcId(
     id: newId,
     name: link.entityName.trim(),
     role: link.role.trim(),
+    factionIds: [],
     faction: link.faction.trim(),
     kingdom: link.kingdom.trim(),
     domain: link.domain.trim(),

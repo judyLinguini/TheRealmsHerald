@@ -3,6 +3,7 @@ export type ModuleId =
   | 'documents'
   | 'flyers'
   | 'items'
+  | 'atlas'
   | 'timeline'
   | 'factions'
   | 'consequences'
@@ -68,13 +69,31 @@ export const MODULE_CATALOG: readonly ModuleDescriptor[] = [
     descKey: 'tools.items.desc',
   },
   {
+    id: 'atlas',
+    pillar: 'world',
+    operationalMode: 'both',
+    status: 'active',
+    wave: 2,
+    titleKey: 'tools.atlas.title',
+    descKey: 'tools.atlas.desc',
+  },
+  {
     id: 'timeline',
     pillar: 'world',
     operationalMode: 'both',
-    status: 'planned',
+    status: 'active',
     wave: 2,
     titleKey: 'tools.timeline.title',
     descKey: 'tools.timeline.desc',
+  },
+  {
+    id: 'public_opinion',
+    pillar: 'world',
+    operationalMode: 'live',
+    status: 'active',
+    wave: 2,
+    titleKey: 'tools.public_opinion.title',
+    descKey: 'tools.public_opinion.desc',
   },
   {
     id: 'factions',
@@ -93,15 +112,6 @@ export const MODULE_CATALOG: readonly ModuleDescriptor[] = [
     wave: 3,
     titleKey: 'tools.consequences.title',
     descKey: 'tools.consequences.desc',
-  },
-  {
-    id: 'public_opinion',
-    pillar: 'world',
-    operationalMode: 'live',
-    status: 'planned',
-    wave: 2,
-    titleKey: 'tools.public_opinion.title',
-    descKey: 'tools.public_opinion.desc',
   },
   {
     id: 'characters',
@@ -125,7 +135,7 @@ export const MODULE_CATALOG: readonly ModuleDescriptor[] = [
     id: 'secrets',
     pillar: 'characters',
     operationalMode: 'both',
-    status: 'planned',
+    status: 'active',
     wave: 2,
     titleKey: 'tools.secrets.title',
     descKey: 'tools.secrets.desc',

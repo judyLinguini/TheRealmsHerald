@@ -31,6 +31,18 @@ export const LAZY_MODULES: Partial<
   npcs: lazy(() => import('@modules/npcs/NpcsModule')) as LazyExoticComponent<
     ComponentType<ActiveModuleSharedProps>
   >,
+  atlas: lazy(() => import('@modules/atlas/AtlasModule')) as LazyExoticComponent<
+    ComponentType<ActiveModuleSharedProps>
+  >,
+  timeline: lazy(() => import('@modules/timeline/TimelineModule')) as LazyExoticComponent<
+    ComponentType<ActiveModuleSharedProps>
+  >,
+  public_opinion: lazy(
+    () => import('@modules/public_opinion/PublicOpinionModule'),
+  ) as LazyExoticComponent<ComponentType<ActiveModuleSharedProps>>,
+  secrets: lazy(() => import('@modules/secrets/SecretsModule')) as LazyExoticComponent<
+    ComponentType<ActiveModuleSharedProps>
+  >,
 };
 
 export const LazyRulesGuidesModule = lazy(
