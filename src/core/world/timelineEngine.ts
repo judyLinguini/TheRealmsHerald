@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { diffDaysBetweenIso, parseIsoDateUtc } from '@core/calendar/DateSystem';
+import { diffDaysBetweenIso, parseIsoDateUtc, type CalendarPreset } from '@core/calendar/DateSystem';
 
 export const WeatherHintSchema = z.enum([
   'temperate',
@@ -109,9 +109,20 @@ export const TimelineEventPinSchema = z.object({
 });
 export type TimelineEventPin = z.infer<typeof TimelineEventPinSchema>;
 
+export const TimelineSessionRecordSchema = z.object({
+  id: z.string().min(1).max(128),
+  sessionNumber: z.coerce.number().int().min(1).max(9999),
+  title: z.string().min(1).max(160),
+  playedDateIsos: z.array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).max(120).default([]),
+  summary: z.string().max(2000).default(''),
+  recordedAt: z.string(),
+});
+export type TimelineSessionRecord = z.infer<typeof TimelineSessionRecordSchema>;
+
 export const TimelineStateSchema = z.object({
   calendar: CustomCalendarDefinitionSchema,
   events: z.array(TimelineEventPinSchema).max(500).default([]),
+  sessions: z.array(TimelineSessionRecordSchema).max(300).default([]),
 });
 export type TimelineState = z.infer<typeof TimelineStateSchema>;
 
@@ -191,6 +202,167 @@ export function createDefaultCustomCalendar(): CustomCalendarDefinition {
   };
 }
 
+export function createGregorianCalendarDefinition(): CustomCalendarDefinition {
+  return {
+    id: 'cal-gregorian',
+    name: 'Calendario Gregoriano',
+    daysPerWeek: 7,
+    weekdayNames: ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'],
+    uniformMonthDays: false,
+    defaultDaysPerMonth: 30,
+    months: [
+      { name: 'Enero', days: 31 },
+      { name: 'Febrero', days: 28 },
+      { name: 'Marzo', days: 31 },
+      { name: 'Abril', days: 30 },
+      { name: 'Mayo', days: 31 },
+      { name: 'Junio', days: 30 },
+      { name: 'Julio', days: 31 },
+      { name: 'Agosto', days: 31 },
+      { name: 'Septiembre', days: 30 },
+      { name: 'Octubre', days: 31 },
+      { name: 'Noviembre', days: 30 },
+      { name: 'Diciembre', days: 31 },
+    ],
+    holidays: [
+      {
+        id: 'hol-greg-newyear',
+        name: 'Año Nuevo',
+        monthIndex: 0,
+        day: 1,
+        description: 'Inicio del año civil.',
+        isPublic: true,
+      },
+      {
+        id: 'hol-greg-solstice',
+        name: 'Solsticio de Invierno / Verano',
+        monthIndex: 11,
+        day: 21,
+        description: 'Cambio astronómico de estación.',
+        isPublic: true,
+      },
+    ],
+    seasons: [
+      { id: 'greg-spring', name: 'Primavera', startMonthIndex: 2, startDay: 20, weatherHint: 'rainy' },
+      { id: 'greg-summer', name: 'Verano', startMonthIndex: 5, startDay: 21, weatherHint: 'hot' },
+      { id: 'greg-autumn', name: 'Otoño', startMonthIndex: 8, startDay: 22, weatherHint: 'temperate' },
+      { id: 'greg-winter', name: 'Invierno', startMonthIndex: 11, startDay: 21, weatherHint: 'cold' },
+    ],
+    eras: [
+      {
+        id: 'era-greg-bc',
+        name: 'Antes de la Era Común',
+        shortCode: 'a.C.',
+        startYear: -10_000,
+        endYear: 0,
+        summary: 'Antigüedad previa al cómputo actual.',
+      },
+      {
+        id: 'era-greg-ad',
+        name: 'Era Común',
+        shortCode: 'd.C.',
+        startYear: 1,
+        endYear: null,
+        summary: 'Cómputo gregoriano estándar.',
+      },
+    ],
+  };
+}
+
+export function createHarptosCalendarDefinition(): CustomCalendarDefinition {
+  const monthNames = [
+    'Martillo',
+    'Alturiak',
+    'Ches',
+    'Tarsakh',
+    'Mirtul',
+    'Kythorn',
+    'Flamerule',
+    'Eleasis',
+    'Eleint',
+    'Marpenoth',
+    'Uktar',
+    'Noctal',
+  ];
+  return {
+    id: 'cal-harptos',
+    name: 'Calendario de Harptos (Forgotten Realms)',
+    daysPerWeek: 10,
+    weekdayNames: ['1º', '2º', '3º', '4º', '5º', '6º', '7º', '8º', '9º', '10º'],
+    uniformMonthDays: true,
+    defaultDaysPerMonth: 30,
+    months: monthNames.map((name) => ({ name, days: 30 })),
+    holidays: [
+      {
+        id: 'hol-harptos-hibernal',
+        name: 'Hibernal (Midwinter)',
+        monthIndex: 0,
+        day: 30,
+        description: 'Festival invernal entre Martillo y Alturiak.',
+        isPublic: true,
+      },
+      {
+        id: 'hol-harptos-verdor',
+        name: 'Verdor (Greengrass)',
+        monthIndex: 3,
+        day: 30,
+        description: 'Bienvenida tradicional de la primavera.',
+        isPublic: true,
+      },
+      {
+        id: 'hol-harptos-estival',
+        name: 'Estival (Midsummer)',
+        monthIndex: 6,
+        day: 30,
+        description: 'Noche de festejos, música y pactos de verano.',
+        isPublic: true,
+      },
+      {
+        id: 'hol-harptos-cosecha',
+        name: 'Cosecha Alta (Highharvestide)',
+        monthIndex: 8,
+        day: 30,
+        description: 'Banquetes de cosecha y partida de emisarios.',
+        isPublic: true,
+      },
+      {
+        id: 'hol-harptos-luna',
+        name: 'Festín de la Luna',
+        monthIndex: 10,
+        day: 30,
+        description: 'Homenaje a los ancestros antes del invierno.',
+        isPublic: true,
+      },
+    ],
+    seasons: [
+      { id: 'harptos-spring', name: 'Primavera', startMonthIndex: 2, startDay: 19, weatherHint: 'rainy' },
+      { id: 'harptos-summer', name: 'Verano', startMonthIndex: 5, startDay: 20, weatherHint: 'hot' },
+      { id: 'harptos-autumn', name: 'Otoño', startMonthIndex: 8, startDay: 21, weatherHint: 'temperate' },
+      { id: 'harptos-winter', name: 'Invierno', startMonthIndex: 11, startDay: 20, weatherHint: 'cold' },
+    ],
+    eras: [
+      {
+        id: 'era-harptos-dr',
+        name: 'Cómputo de los Valles (Dalereckoning)',
+        shortCode: 'DR',
+        startYear: 1,
+        endYear: null,
+        summary: 'Cronología oficial de los Reinos Olvidados desde la Piedra Vertical.',
+      },
+    ],
+  };
+}
+
+export function createCalendarForPreset(preset: CalendarPreset): CustomCalendarDefinition {
+  if (preset === 'gregorian') {
+    return createGregorianCalendarDefinition();
+  }
+  if (preset === 'harptos') {
+    return createHarptosCalendarDefinition();
+  }
+  return createDefaultCustomCalendar();
+}
+
 export function createStarterTimelineState(nowIso: string = new Date().toISOString()): TimelineState {
   return {
     calendar: createDefaultCustomCalendar(),
@@ -234,6 +406,16 @@ export function createStarterTimelineState(nowIso: string = new Date().toISOStri
         opinionImpact: null,
         sourceModule: 'timeline',
         createdAt: nowIso,
+      },
+    ],
+    sessions: [
+      {
+        id: 'sess-001',
+        sessionNumber: 1,
+        title: 'Llegada a Vado Verde',
+        playedDateIsos: ['1492-01-01', '1492-01-02', '1492-01-03'],
+        summary: 'El grupo conoció a la Capitana Valen y oyó rumores sobre luces en el norte.',
+        recordedAt: nowIso,
       },
     ],
   };
@@ -358,4 +540,58 @@ export function sortTimelineEventsDesc(
   events: readonly TimelineEventPin[],
 ): readonly TimelineEventPin[] {
   return [...events].sort((a, b) => b.dateIso.localeCompare(a.dateIso));
+}
+
+export function formatCalendarDateIso(year: number, monthIndex: number, day: number): string {
+  const yyyy = String(Math.max(0, Math.trunc(year))).padStart(4, '0');
+  const mm = String(monthIndex + 1).padStart(2, '0');
+  const dd = String(day).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+export function toggleSessionDate(dates: readonly string[], dateIso: string): string[] {
+  const exists = dates.includes(dateIso);
+  const next = exists ? dates.filter((d) => d !== dateIso) : [...dates, dateIso];
+  return next.sort((a, b) => a.localeCompare(b));
+}
+
+export interface MonthCalendarCell {
+  readonly dateIso: string;
+  readonly day: number;
+  readonly isCurrentDate: boolean;
+  readonly holidays: readonly CalendarHoliday[];
+  readonly events: readonly TimelineEventPin[];
+  readonly sessionNumbers: readonly number[];
+}
+
+export function buildMonthCalendarCells(params: {
+  readonly year: number;
+  readonly monthIndex: number;
+  readonly calendar: CustomCalendarDefinition;
+  readonly currentDateIso: string;
+  readonly events: readonly TimelineEventPin[];
+  readonly sessions: readonly TimelineSessionRecord[];
+}): readonly MonthCalendarCell[] {
+  const { year, monthIndex, calendar, currentDateIso, events, sessions } = params;
+  const totalDays = getEffectiveMonthDays(calendar, monthIndex);
+  const cells: MonthCalendarCell[] = [];
+
+  for (let day = 1; day <= totalDays; day += 1) {
+    const dateIso = formatCalendarDateIso(year, monthIndex, day);
+    const dayHolidays = findHolidaysOnDate(monthIndex, day, calendar.holidays);
+    const dayEvents = events.filter((evt) => evt.dateIso === dateIso);
+    const daySessions = sessions
+      .filter((sess) => sess.playedDateIsos.includes(dateIso))
+      .map((sess) => sess.sessionNumber);
+
+    cells.push({
+      dateIso,
+      day,
+      isCurrentDate: dateIso === currentDateIso,
+      holidays: dayHolidays,
+      events: dayEvents,
+      sessionNumbers: daySessions,
+    });
+  }
+  return cells;
 }

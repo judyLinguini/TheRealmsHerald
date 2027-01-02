@@ -10,24 +10,32 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
-import { advanceIsoDate } from '@core/calendar/DateSystem';
+import { advanceIsoDate, type CalendarPreset } from '@core/calendar/DateSystem';
 import type { ActionLogEntry, Campaign, EditorialDraft } from '@core/campaign/schemas';
 import { eventBus } from '@core/events/EventBus';
 import { pickLocale, type SupportedLocale } from '@core/i18n/translations';
 import { applyOpinionDeltaToRecords } from '@core/world/publicOpinionEngine';
 import {
+  createCalendarForPreset,
   findTriggeredCountdowns,
   formatCustomCalendarDate,
   sortTimelineEventsDesc,
   type CustomCalendarDefinition,
   type TimelineEventPin,
   type TimelinePinScope,
+  type TimelineSessionRecord,
 } from '@core/world/timelineEngine';
 import { broadcastPlayerProjection } from '@shared/screen/PlayerProjectionBridge';
 import { Modal } from '@shared/ui/Modal';
+import {
+  QuickRegisterWorldEntityModal,
+  type QuickEntityCreatedPayload,
+} from '@shared/ui/QuickRegisterWorldEntityModal';
+import { SegmentedTabs } from '@shared/ui/SegmentedTabs';
 import { useToast } from '@shared/ui/ToastProvider';
 import { ToolWorkspaceLayout } from '@shared/ui/ToolWorkspaceLayout';
 import { CalendarSetupModal } from './CalendarSetupModal';
+import { CampaignCalendarGrid } from './CampaignCalendarGrid';
 import { TimelinePinForm } from './TimelinePinForm';
 
 export interface TimelineModuleProps {
@@ -43,6 +51,12 @@ const SCOPE_LABELS: Record<TimelinePinScope, string> = {
   world: 'Mundo',
 };
 
+const PRESET_LABELS: Record<CalendarPreset, string> = {
+  gregorian: 'Gregoriano',
+  harptos: 'Forgotten Realms (Harptos)',
+  custom: 'Personalizado',
+};
+
 export default function TimelineModule({
   campaign,
   locale,
@@ -52,9 +66,11 @@ export default function TimelineModule({
   const { notify } = useToast();
   const timeline = campaign.timeline;
 
+  const [activeView, setActiveView] = useState<'chronicle' | 'sessions'>('chronicle');
   const [scopeFilter, setScopeFilter] = useState<TimelinePinScope | 'all'>('all');
   const [publicOnly, setPublicOnly] = useState(false);
   const [calendarModalOpen, setCalendarModalOpen] = useState(false);
+  const [quickEntityOpen, setQuickEntityOpen] = useState(false);
   const [triggeredEvents, setTriggeredEvents] = useState<readonly TimelineEventPin[]>([]);
 
   const dateInfo = useMemo(
@@ -111,16 +127,90 @@ export default function TimelineModule({
     }
   }
 
-  async function handleSaveCalendar(nextCalendar: CustomCalendarDefinition): Promise<void> {
+  async function handleSetCurrentDate(nextIso: string): Promise<void> {
     await onSaveCampaign(
       {
         ...campaign,
-        calendarPreset: 'custom',
+        currentDateIso: nextIso,
+        newspaper: {
+          ...campaign.newspaper,
+          config: { ...campaign.newspaper.config, currentDate: nextIso },
+        },
+      },
+      'timeline',
+    );
+    notify(`Fecha actual de campaña fijada en ${nextIso}.`, 'success');
+  }
+
+  async function handleQuickSwitchPreset(nextPreset: CalendarPreset): Promise<void> {
+    const nextCalendar =
+      nextPreset === 'custom' ? timeline.calendar : createCalendarForPreset(nextPreset);
+    await onSaveCampaign(
+      {
+        ...campaign,
+        calendarPreset: nextPreset,
         timeline: { ...timeline, calendar: nextCalendar },
       },
       'timeline',
     );
-    notify(`Calendario "${nextCalendar.name}" guardado.`, 'success');
+    notify(`Sistema de calendario cambiado a ${PRESET_LABELS[nextPreset]}.`, 'success');
+  }
+
+  async function handleSaveCalendar(
+    nextCalendar: CustomCalendarDefinition,
+    nextPreset: CalendarPreset,
+  ): Promise<void> {
+    await onSaveCampaign(
+      {
+        ...campaign,
+        calendarPreset: nextPreset,
+        timeline: { ...timeline, calendar: nextCalendar },
+      },
+      'timeline',
+    );
+    notify(`Calendario "${nextCalendar.name}" guardado (${PRESET_LABELS[nextPreset]}).`, 'success');
+  }
+
+  async function handleSaveSession(session: TimelineSessionRecord): Promise<void> {
+    const exists = timeline.sessions.some((s) => s.id === session.id);
+    const nextSessions = exists
+      ? timeline.sessions.map((s) => (s.id === session.id ? session : s))
+      : [session, ...timeline.sessions];
+
+    await onSaveCampaign(
+      { ...campaign, timeline: { ...timeline, sessions: nextSessions } },
+      'timeline',
+    );
+    notify(
+      `Sesión #${session.sessionNumber} "${session.title}" guardada (${session.playedDateIsos.length} días).`,
+      'success',
+    );
+  }
+
+  async function handleDeleteSession(sessionId: string): Promise<void> {
+    const nextSessions = timeline.sessions.filter((s) => s.id !== sessionId);
+    await onSaveCampaign(
+      { ...campaign, timeline: { ...timeline, sessions: nextSessions } },
+      'timeline',
+    );
+    notify('Registro de sesión eliminado.', 'info');
+  }
+
+  async function handleQuickEntityCreated(payload: QuickEntityCreatedPayload): Promise<void> {
+    const nextKingdoms = payload.kingdom
+      ? [...campaign.worldAtlas.kingdoms, payload.kingdom]
+      : campaign.worldAtlas.kingdoms;
+    const nextFactions = payload.faction
+      ? [...campaign.worldAtlas.factions, payload.faction]
+      : campaign.worldAtlas.factions;
+    await onSaveCampaign(
+      {
+        ...campaign,
+        worldAtlas: { ...campaign.worldAtlas, kingdoms: nextKingdoms, factions: nextFactions },
+      },
+      'timeline',
+    );
+    notify('Reino/facción registrado y disponible en toda la campaña.', 'success');
   }
 
   async function handleCreatePin(pin: TimelineEventPin): Promise<void> {
@@ -250,13 +340,43 @@ export default function TimelineModule({
                 className="btn-slate inline-flex items-center gap-1 rounded px-2.5 py-1.5 text-xs"
               >
                 <Settings className="h-3.5 w-3.5" />
-                Calendario
+                Ajustar
               </button>
             </div>
+
+            <SegmentedTabs
+              ariaLabel="Vista de Crónicas"
+              value={activeView}
+              onChange={setActiveView}
+              options={[
+                { value: 'chronicle', label: `Hitos (${timeline.events.length})` },
+                { value: 'sessions', label: `Calendario (${timeline.sessions.length})` },
+              ]}
+            />
           </div>
         }
         sidebarBody={
           <div className="space-y-4">
+            {/* Explicit Calendar Preset Switcher */}
+            <div className="space-y-1.5 text-xs">
+              <label
+                htmlFor="calendar-preset-select"
+                className="font-mono-tech block text-[10px] text-[var(--ui-text-muted)] uppercase"
+              >
+                Sistema de Calendario
+              </label>
+              <select
+                id="calendar-preset-select"
+                value={campaign.calendarPreset}
+                onChange={(e) => void handleQuickSwitchPreset(e.target.value as CalendarPreset)}
+                className="surface-recessed w-full rounded px-2.5 py-1.5 text-xs text-[var(--ui-text)]"
+              >
+                <option value="gregorian">Gregoriano (Enero–Diciembre)</option>
+                <option value="harptos">Forgotten Realms (Harptos)</option>
+                <option value="custom">Personalizado ({timeline.calendar.name})</option>
+              </select>
+            </div>
+
             {/* Active Campaign Date & Season Card */}
             <div className="surface-recessed space-y-2.5 rounded p-3.5">
               <div className="flex items-center gap-1.5 text-[var(--ui-accent)]">
@@ -294,29 +414,31 @@ export default function TimelineModule({
             </div>
 
             {/* Filters */}
-            <div className="space-y-2 text-xs">
-              <span className="font-mono-tech block text-[10px] text-[var(--ui-text-muted)] uppercase">
-                Filtrar Pines ({visibleEvents.length})
-              </span>
-              <select
-                value={scopeFilter}
-                onChange={(e) => setScopeFilter(e.target.value as TimelinePinScope | 'all')}
-                className="surface-recessed w-full rounded px-2.5 py-1.5 text-xs text-[var(--ui-text)]"
-              >
-                <option value="all">Todos los alcances</option>
-                <option value="event">Sucesos</option>
-                <option value="player">Hitos de Jugadores</option>
-                <option value="world">Historia del Mundo</option>
-              </select>
-              <label className="flex items-center gap-2 text-[var(--ui-text-secondary)]">
-                <input
-                  type="checkbox"
-                  checked={publicOnly}
-                  onChange={(e) => setPublicOnly(e.target.checked)}
-                />
-                Mostrar solo hitos públicos
-              </label>
-            </div>
+            {activeView === 'chronicle' && (
+              <div className="space-y-2 text-xs">
+                <span className="font-mono-tech block text-[10px] text-[var(--ui-text-muted)] uppercase">
+                  Filtrar Pines ({visibleEvents.length})
+                </span>
+                <select
+                  value={scopeFilter}
+                  onChange={(e) => setScopeFilter(e.target.value as TimelinePinScope | 'all')}
+                  className="surface-recessed w-full rounded px-2.5 py-1.5 text-xs text-[var(--ui-text)]"
+                >
+                  <option value="all">Todos los alcances</option>
+                  <option value="event">Sucesos</option>
+                  <option value="player">Hitos de Jugadores</option>
+                  <option value="world">Historia del Mundo</option>
+                </select>
+                <label className="flex items-center gap-2 text-[var(--ui-text-secondary)]">
+                  <input
+                    type="checkbox"
+                    checked={publicOnly}
+                    onChange={(e) => setPublicOnly(e.target.checked)}
+                  />
+                  Mostrar solo hitos públicos
+                </label>
+              </div>
+            )}
           </div>
         }
         sidebarFooter={
@@ -332,98 +454,39 @@ export default function TimelineModule({
           </div>
         }
         stageContent={
-          <div className="mx-auto max-w-4xl space-y-5 p-6 lg:p-8">
-            <TimelinePinForm
-              campaign={campaign}
-              activeEraId={dateInfo.era?.id ?? ''}
-              onCreatePin={handleCreatePin}
-            />
+          <div key={activeView} className="animate-panel-reveal mx-auto max-w-5xl space-y-5 p-6 lg:p-8">
+            {activeView === 'chronicle' ? (
+              <>
+                <TimelinePinForm
+                  campaign={campaign}
+                  activeEraId={dateInfo.era?.id ?? ''}
+                  onCreatePin={handleCreatePin}
+                  onQuickRegisterEntity={() => setQuickEntityOpen(true)}
+                />
 
-            <div className="space-y-3">
-              {visibleEvents.map((evt) => (
-                <article key={evt.id} className="surface-raised rounded-md p-4">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono-tech text-xs font-semibold text-[var(--ui-accent)]">
-                          {evt.dateIso}
-                        </span>
-                        <span className="rounded border border-[var(--ui-border-strong)] bg-[var(--ui-input)] px-1.5 py-0.5 text-[10px] text-[var(--ui-text-secondary)]">
-                          {SCOPE_LABELS[evt.scope]}
-                        </span>
-                        {evt.isCountdown && (
-                          <span className="inline-flex items-center gap-1 rounded border border-[var(--ui-warning)]/60 bg-[var(--ui-warning)]/10 px-1.5 py-0.5 text-[10px] text-[var(--ui-warning)]">
-                            <BellRing className="h-2.5 w-2.5" />
-                            {evt.isResolved ? 'Plazo cumplido' : 'Plazo activo'}
-                          </span>
-                        )}
-                        {!evt.isPublic && (
-                          <span className="font-mono-tech text-[10px] text-[var(--ui-danger)] uppercase">
-                            Solo DM
-                          </span>
-                        )}
-                      </div>
-                      <h3 className="font-display mt-1 text-base font-bold text-[var(--ui-text)]">
-                        {evt.title}
-                      </h3>
-                    </div>
-
-                    <div className="flex items-center gap-1.5">
-                      {evt.isCountdown && (
-                        <button
-                          type="button"
-                          onClick={() => void toggleResolved(evt)}
-                          className="btn-slate inline-flex items-center gap-1 rounded px-2 py-1 text-[11px]"
-                        >
-                          <CheckCircle2 className="h-3 w-3" />
-                          {evt.isResolved ? 'Reabrir' : 'Resolver'}
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => void sendEventToPress(evt)}
-                        className="btn-slate inline-flex items-center gap-1 rounded px-2 py-1 text-[11px]"
-                      >
-                        <Newspaper className="h-3 w-3" />
-                        Prensa
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void deleteEvent(evt.id)}
-                        className="rounded p-1 text-[var(--ui-text-muted)] hover:text-[var(--ui-danger)]"
-                        aria-label="Eliminar hito"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </div>
-
-                  {evt.publicSummary && (
-                    <p className="mt-2 text-xs leading-relaxed text-[var(--ui-text-secondary)]">
-                      {evt.publicSummary}
-                    </p>
-                  )}
-                  {evt.dmNotes && (
-                    <p className="mt-2 rounded border-l-2 border-[var(--ui-accent)] bg-[var(--ui-input)] px-3 py-1.5 text-xs text-[var(--ui-text-secondary)]">
-                      <strong className="text-[var(--ui-accent)]">DM:</strong> {evt.dmNotes}
-                    </p>
-                  )}
-                  {evt.rememberedBy.length > 0 && (
-                    <div className="mt-2.5 flex flex-wrap gap-1.5 border-t border-[var(--ui-border)] pt-2">
-                      <span className="text-[10px] text-[var(--ui-text-muted)]">Recordado por:</span>
-                      {evt.rememberedBy.map((who) => (
-                        <span
-                          key={who}
-                          className="rounded border border-[var(--ui-border)] bg-[var(--ui-input)] px-2 py-0.5 text-[10px] text-[var(--ui-text-secondary)]"
-                        >
-                          {who}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </article>
-              ))}
-            </div>
+                <div className="space-y-3">
+                  {visibleEvents.map((evt) => (
+                    <TimelineEventCard
+                      key={evt.id}
+                      evt={evt}
+                      onToggleResolved={() => void toggleResolved(evt)}
+                      onSendToPress={() => void sendEventToPress(evt)}
+                      onDelete={() => void deleteEvent(evt.id)}
+                    />
+                  ))}
+                </div>
+              </>
+            ) : (
+              <CampaignCalendarGrid
+                calendar={timeline.calendar}
+                currentDateIso={campaign.currentDateIso}
+                events={timeline.events}
+                sessions={timeline.sessions}
+                onSaveSession={handleSaveSession}
+                onDeleteSession={handleDeleteSession}
+                onSetCurrentDate={handleSetCurrentDate}
+              />
+            )}
           </div>
         }
       />
@@ -431,8 +494,16 @@ export default function TimelineModule({
       <CalendarSetupModal
         open={calendarModalOpen}
         calendar={timeline.calendar}
+        currentPreset={campaign.calendarPreset}
         onClose={() => setCalendarModalOpen(false)}
         onSave={handleSaveCalendar}
+      />
+
+      <QuickRegisterWorldEntityModal
+        open={quickEntityOpen}
+        existingKingdoms={campaign.worldAtlas.kingdoms}
+        onClose={() => setQuickEntityOpen(false)}
+        onCreated={handleQuickEntityCreated}
       />
 
       <Modal
@@ -455,5 +526,101 @@ export default function TimelineModule({
         </div>
       </Modal>
     </>
+  );
+}
+
+function TimelineEventCard({
+  evt,
+  onToggleResolved,
+  onSendToPress,
+  onDelete,
+}: {
+  readonly evt: TimelineEventPin;
+  readonly onToggleResolved: () => void;
+  readonly onSendToPress: () => void;
+  readonly onDelete: () => void;
+}) {
+  return (
+    <article className="surface-raised rounded-md p-4">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-mono-tech text-xs font-semibold text-[var(--ui-accent)]">
+              {evt.dateIso}
+            </span>
+            <span className="rounded border border-[var(--ui-border-strong)] bg-[var(--ui-input)] px-1.5 py-0.5 text-[10px] text-[var(--ui-text-secondary)]">
+              {SCOPE_LABELS[evt.scope]}
+            </span>
+            {evt.isCountdown && (
+              <span className="inline-flex items-center gap-1 rounded border border-[var(--ui-warning)]/60 bg-[var(--ui-warning)]/10 px-1.5 py-0.5 text-[10px] text-[var(--ui-warning)]">
+                <BellRing className="h-2.5 w-2.5" />
+                {evt.isResolved ? 'Plazo cumplido' : 'Plazo activo'}
+              </span>
+            )}
+            {!evt.isPublic && (
+              <span className="font-mono-tech text-[10px] text-[var(--ui-danger)] uppercase">
+                Solo DM
+              </span>
+            )}
+          </div>
+          <h3 className="font-display mt-1 text-base font-bold text-[var(--ui-text)]">
+            {evt.title}
+          </h3>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          {evt.isCountdown && (
+            <button
+              type="button"
+              onClick={onToggleResolved}
+              className="btn-slate inline-flex items-center gap-1 rounded px-2 py-1 text-[11px]"
+            >
+              <CheckCircle2 className="h-3 w-3" />
+              {evt.isResolved ? 'Reabrir' : 'Resolver'}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onSendToPress}
+            className="btn-slate inline-flex items-center gap-1 rounded px-2 py-1 text-[11px]"
+          >
+            <Newspaper className="h-3 w-3" />
+            Prensa
+          </button>
+          <button
+            type="button"
+            onClick={onDelete}
+            className="rounded p-1 text-[var(--ui-text-muted)] hover:text-[var(--ui-danger)]"
+            aria-label="Eliminar hito"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {evt.publicSummary && (
+        <p className="mt-2 text-xs leading-relaxed text-[var(--ui-text-secondary)]">
+          {evt.publicSummary}
+        </p>
+      )}
+      {evt.dmNotes && (
+        <p className="mt-2 rounded border-l-2 border-[var(--ui-accent)] bg-[var(--ui-input)] px-3 py-1.5 text-xs text-[var(--ui-text-secondary)]">
+          <strong className="text-[var(--ui-accent)]">DM:</strong> {evt.dmNotes}
+        </p>
+      )}
+      {evt.rememberedBy.length > 0 && (
+        <div className="mt-2.5 flex flex-wrap gap-1.5 border-t border-[var(--ui-border)] pt-2">
+          <span className="text-[10px] text-[var(--ui-text-muted)]">Recordado por:</span>
+          {evt.rememberedBy.map((who) => (
+            <span
+              key={who}
+              className="rounded border border-[var(--ui-border)] bg-[var(--ui-input)] px-2 py-0.5 text-[10px] text-[var(--ui-text-secondary)]"
+            >
+              {who}
+            </span>
+          ))}
+        </div>
+      )}
+    </article>
   );
 }

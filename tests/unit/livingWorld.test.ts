@@ -6,6 +6,10 @@ import {
 } from '@core/characters/sheetIntegrity';
 import { BUILT_IN_SHEET_TEMPLATES } from '@core/characters/sheetTemplates';
 import {
+  computeOverlappingDisputedZones,
+  computePolygonArea,
+} from '@core/world/polygonGeometry';
+import {
   applyOpinionDeltaToRecords,
   calculateAdjustedPrice,
   calculateSocialCheck,
@@ -19,7 +23,11 @@ import {
   promoteEntitySecretToVault,
 } from '@core/world/secretsEngine';
 import {
+  buildMonthCalendarCells,
+  createCalendarForPreset,
   createDefaultCustomCalendar,
+  createGregorianCalendarDefinition,
+  createHarptosCalendarDefinition,
   createStarterTimelineState,
   findHolidaysOnDate,
   findTriggeredCountdowns,
@@ -27,13 +35,18 @@ import {
   getTotalDaysInCalendarYear,
   resolveEraForYear,
   resolveSeasonForDate,
+  toggleSessionDate,
 } from '@core/world/timelineEngine';
 import {
   WorldFactionSchema,
   buildPublicMapSummary,
   computePolygonCentroid,
+  createChildMapForTerritory,
   createStarterWorldAtlas,
+  getMapBreadcrumbTrail,
+  getNormalizedAtlasMaps,
   resolveKingdomNamesForFactionIds,
+  updateAtlasMapLayer,
   validateFactionKingdomAssignment,
 } from '@core/world/worldAtlas';
 
@@ -265,5 +278,152 @@ describe('DM Secrets Vault Promotion & Auto-Timeline Sync', () => {
     expect(pin.category).toBe('secret_reveal');
     expect(pin.dateIso).toBe('1492-01-12');
     expect(pin.isPublic).toBe(false);
+  });
+});
+
+describe('Automatic Disputed Territory Overlaps & Multi-Map Hierarchy', () => {
+  it('computes overlapping disputed zones between distinct kingdoms and ignores same-kingdom or conflict zones', () => {
+    const atlas = createStarterWorldAtlas('2027-01-02T00:00:00.000Z');
+    const rootMaps = getNormalizedAtlasMaps(atlas);
+    const rootMap = rootMaps[0]!;
+
+    // Starter atlas has Valoria and Bruma overlapping cleanly in the center
+    const starterDisputes = computeOverlappingDisputedZones(rootMap.territories, atlas.kingdoms);
+    expect(starterDisputes).toHaveLength(1);
+    expect(starterDisputes[0]?.kingdomIds).toEqual(['kingdom-valoria', 'kingdom-bruma']);
+    expect(starterDisputes[0]?.area).toBeGreaterThan(100);
+
+    // Exact area check for two overlapping squares [0..10]x[0..10] and [5..15]x[0..10] => overlap 5x10 = 50
+    const exactZones = computeOverlappingDisputedZones(
+      [
+        {
+          id: 't1',
+          name: 'A',
+          kingdomId: 'kingdom-valoria',
+          disputed: false,
+          inConflict: false,
+          contendingKingdomIds: [],
+          linkedMapId: '',
+          color: '#c28a3a',
+          points: [
+            { x: 0, y: 0 },
+            { x: 10, y: 0 },
+            { x: 10, y: 10 },
+            { x: 0, y: 10 },
+          ],
+          notes: '',
+          isPublic: true,
+        },
+        {
+          id: 't2',
+          name: 'B',
+          kingdomId: 'kingdom-bruma',
+          disputed: false,
+          inConflict: false,
+          contendingKingdomIds: [],
+          linkedMapId: '',
+          color: '#5a8f99',
+          points: [
+            { x: 5, y: 0 },
+            { x: 15, y: 0 },
+            { x: 15, y: 10 },
+            { x: 5, y: 10 },
+          ],
+          notes: '',
+          isPublic: true,
+        },
+        {
+          id: 't3-same',
+          name: 'A2',
+          kingdomId: 'kingdom-valoria',
+          disputed: false,
+          inConflict: false,
+          contendingKingdomIds: [],
+          linkedMapId: '',
+          color: '#c28a3a',
+          points: [
+            { x: 0, y: 0 },
+            { x: 8, y: 0 },
+            { x: 8, y: 8 },
+            { x: 0, y: 8 },
+          ],
+          notes: '',
+          isPublic: true,
+        },
+        {
+          id: 't4-conflict',
+          name: 'Conflict',
+          kingdomId: 'kingdom-bruma',
+          disputed: false,
+          inConflict: true,
+          contendingKingdomIds: [],
+          linkedMapId: '',
+          color: '#b84a39',
+          points: [
+            { x: 0, y: 0 },
+            { x: 10, y: 0 },
+            { x: 10, y: 10 },
+            { x: 0, y: 10 },
+          ],
+          notes: '',
+          isPublic: true,
+        },
+      ],
+      atlas.kingdoms,
+    );
+    expect(exactZones).toHaveLength(2);
+    const mainOverlap = exactZones.find((z) => z.territoryIds[0] === 't1')!;
+    expect(mainOverlap.area).toBeCloseTo(50, 1);
+    expect(computePolygonArea(mainOverlap.polygons[0]!)).toBeGreaterThan(0);
+  });
+
+  it('builds nested child maps and breadcrumb trails without cycles', () => {
+    const atlas = createStarterWorldAtlas('2027-01-02T00:00:00.000Z');
+    const maps = getNormalizedAtlasMaps(atlas);
+    const trail = getMapBreadcrumbTrail(maps, 'map-marca-vado');
+    expect(trail.map((m) => m.id)).toEqual(['map-root', 'map-marca-vado']);
+
+    const parent = maps[0]!;
+    const brumaTerr = parent.territories.find((t) => t.id === 'terr-dominio-bruma')!;
+    const child = createChildMapForTerritory(parent, brumaTerr);
+    expect(child.parentMapId).toBe('map-root');
+    expect(child.scale).toBe('kingdom');
+
+    const updatedAtlas = updateAtlasMapLayer(atlas, child);
+    const childTrail = getMapBreadcrumbTrail(updatedAtlas.maps, child.id);
+    expect(childTrail.map((m) => m.id)).toEqual(['map-root', child.id]);
+  });
+});
+
+describe('Calendar Presets (Gregorian / Harptos) & Session Calendar Grid', () => {
+  it('generates Gregorian (365d) and Harptos (360d, Tenday) calendars and builds session day cells', () => {
+    const greg = createGregorianCalendarDefinition();
+    expect(getTotalDaysInCalendarYear(greg)).toBe(365);
+    expect(greg.daysPerWeek).toBe(7);
+    expect(greg.months[1]?.days).toBe(28);
+
+    const harptos = createHarptosCalendarDefinition();
+    expect(getTotalDaysInCalendarYear(harptos)).toBe(360);
+    expect(harptos.daysPerWeek).toBe(10);
+    expect(createCalendarForPreset('gregorian').id).toBe('cal-gregorian');
+    expect(createCalendarForPreset('harptos').id).toBe('cal-harptos');
+
+    const toggled = toggleSessionDate(['1492-01-03'], '1492-01-01');
+    expect(toggled).toEqual(['1492-01-01', '1492-01-03']);
+    expect(toggleSessionDate(toggled, '1492-01-01')).toEqual(['1492-01-03']);
+
+    const timeline = createStarterTimelineState('2027-01-02T00:00:00.000Z');
+    const cells = buildMonthCalendarCells({
+      year: 1492,
+      monthIndex: 0,
+      calendar: timeline.calendar,
+      currentDateIso: '1492-01-08',
+      events: timeline.events,
+      sessions: timeline.sessions,
+    });
+    expect(cells).toHaveLength(30);
+    expect(cells[0]?.sessionNumbers).toContain(1);
+    expect(cells[7]?.isCurrentDate).toBe(true);
+    expect(cells[14]?.events.some((e) => e.id === 'evt-plazo-caravana')).toBe(true);
   });
 });

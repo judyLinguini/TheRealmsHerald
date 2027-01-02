@@ -1,12 +1,5 @@
 import { useState } from 'react';
-import {
-  AlertTriangle,
-  MonitorPlay,
-  Newspaper,
-  Plus,
-  Settings,
-  TrendingUp,
-} from 'lucide-react';
+import { MonitorPlay, Newspaper, Plus, Settings } from 'lucide-react';
 import type { ActionLogEntry, Campaign, EditorialDraft } from '@core/campaign/schemas';
 import { eventBus } from '@core/events/EventBus';
 import { pickLocale, type SupportedLocale } from '@core/i18n/translations';
@@ -22,10 +15,15 @@ import {
 } from '@core/world/publicOpinionEngine';
 import type { TimelineEventPin } from '@core/world/timelineEngine';
 import { broadcastPlayerProjection } from '@shared/screen/PlayerProjectionBridge';
+import { NolanDiagram, type NolanDiagramPoint } from '@shared/ui/NolanDiagram';
+import {
+  QuickRegisterWorldEntityModal,
+  type QuickEntityCreatedPayload,
+} from '@shared/ui/QuickRegisterWorldEntityModal';
 import { useToast } from '@shared/ui/ToastProvider';
 import { ToolWorkspaceLayout } from '@shared/ui/ToolWorkspaceLayout';
+import { OpinionActiveRecordPanel } from './OpinionActiveRecordPanel';
 import { OpinionTierConfigModal } from './OpinionTierConfigModal';
-import { ReputationCalculatorCard } from './ReputationCalculatorCard';
 
 export interface PublicOpinionModuleProps {
   readonly campaign: Campaign;
@@ -46,6 +44,7 @@ export default function PublicOpinionModule({
 
   const [selectedId, setSelectedId] = useState<string | null>(records[0]?.id ?? null);
   const [tiersModalOpen, setTiersModalOpen] = useState(false);
+  const [quickEntityOpen, setQuickEntityOpen] = useState(false);
 
   const [newTargetKey, setNewTargetKey] = useState(
     campaign.worldAtlas.kingdoms[0] ? `kingdom:${campaign.worldAtlas.kingdoms[0].id}` : '',
@@ -61,6 +60,21 @@ export default function PublicOpinionModule({
     ? resolveTierForReputation(activeRecord.reputation, opinion.tiers)
     : null;
 
+  const nolanPoints: NolanDiagramPoint[] = records.map((rec) => {
+    const kingdomColor =
+      rec.targetType === 'kingdom'
+        ? campaign.worldAtlas.kingdoms.find((k) => k.id === rec.targetId)?.color
+        : undefined;
+    return {
+      id: rec.id,
+      label: rec.targetName,
+      subtitle: resolveTierForReputation(rec.reputation, opinion.tiers).label,
+      x: rec.reputation,
+      y: rec.notoriety,
+      color: kingdomColor,
+    };
+  });
+
   const availableTargets = [
     ...campaign.worldAtlas.kingdoms.map((k) => ({
       key: `kingdom:${k.id}`,
@@ -75,6 +89,48 @@ export default function PublicOpinionModule({
       name: f.name,
     })),
   ];
+
+  async function handleQuickEntityCreated(payload: QuickEntityCreatedPayload): Promise<void> {
+    const nextKingdoms = payload.kingdom
+      ? [...campaign.worldAtlas.kingdoms, payload.kingdom]
+      : campaign.worldAtlas.kingdoms;
+    const nextFactions = payload.faction
+      ? [...campaign.worldAtlas.factions, payload.faction]
+      : campaign.worldAtlas.factions;
+
+    const primaryTarget = payload.faction
+      ? { type: 'faction' as OpinionTargetType, id: payload.faction.id, name: payload.faction.name }
+      : payload.kingdom
+        ? { type: 'kingdom' as OpinionTargetType, id: payload.kingdom.id, name: payload.kingdom.name }
+        : null;
+
+    let nextRecords = records;
+    if (primaryTarget) {
+      const created: OpinionRecord = {
+        id: `op-${primaryTarget.type}-${primaryTarget.id}`,
+        targetType: primaryTarget.type,
+        targetId: primaryTarget.id,
+        targetName: primaryTarget.name,
+        reputation: 0,
+        notoriety: 10,
+        customNotes: '',
+        incidents: [],
+        updatedAt: new Date().toISOString(),
+      };
+      nextRecords = [created, ...records];
+      setSelectedId(created.id);
+    }
+
+    await onSaveCampaign(
+      {
+        ...campaign,
+        worldAtlas: { ...campaign.worldAtlas, kingdoms: nextKingdoms, factions: nextFactions },
+        publicOpinion: { ...opinion, records: nextRecords },
+      },
+      'public_opinion',
+    );
+    notify('Reino/facción registrado y añadido a La Voz del Pueblo.', 'success');
+  }
 
   async function handleTrackTarget(): Promise<void> {
     const target = availableTargets.find((t) => t.key === newTargetKey);
@@ -313,6 +369,13 @@ export default function PublicOpinionModule({
                 <Plus className="h-3.5 w-3.5" />
               </button>
             </div>
+            <button
+              type="button"
+              onClick={() => setQuickEntityOpen(true)}
+              className="w-full rounded border border-dashed border-[var(--ui-border-strong)] px-2.5 py-1 text-[11px] text-[var(--ui-accent)] transition-colors duration-250 hover:border-[var(--ui-accent)] hover:bg-[var(--ui-accent)]/10"
+            >
+              + Registrar nuevo Reino o Facción (sin abrir Atlas)
+            </button>
           </div>
         }
         sidebarBody={
@@ -370,181 +433,47 @@ export default function PublicOpinionModule({
           </div>
         }
         stageContent={
-          activeRecord && activeTier ? (
-            <div className="mx-auto max-w-4xl space-y-5 p-6 lg:p-8">
-              <section className="surface-raised space-y-4 rounded-md p-5">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
-                    <span className="font-mono-tech text-[11px] text-[var(--ui-accent)] uppercase">
-                      {activeRecord.targetType === 'kingdom' ? 'Reino' : 'Facción'} · {activeTier.label}
-                    </span>
-                    <h2 className="font-display text-xl font-bold text-[var(--ui-text)]">
-                      {activeRecord.targetName}
-                    </h2>
-                    <p className="mt-1 text-xs text-[var(--ui-text-secondary)]">
-                      {activeTier.guardAttitude}
-                    </p>
-                  </div>
-                  {activeRecord.reputation <= -40 && (
-                    <span className="inline-flex items-center gap-1 rounded border border-[var(--ui-danger)]/60 bg-[var(--ui-danger)]/10 px-2.5 py-1 text-xs font-semibold text-[var(--ui-danger)]">
-                      <AlertTriangle className="h-3.5 w-3.5" />
-                      Umbral Crítico: Buscados
-                    </span>
-                  )}
-                </div>
+          <div className="mx-auto max-w-4xl space-y-5 p-6 lg:p-8">
+            <NolanDiagram
+              title="Diagrama de Nolan · Situación Política del Grupo"
+              subtitle="Relación visual frente a gobiernos y facciones (Reputación vs. Notoriedad). Haz clic en un nodo para editarlo."
+              positiveAxisLabel="Afinidad / Reputación"
+              exposureAxisLabel="Notoriedad / Exposición"
+              quadrants={{
+                top: 'Aclamados / Aliados Públicos',
+                left: 'Enemigos Públicos / Buscados',
+                right: 'Simpatía Discreta',
+                bottom: 'Recelo / Perfil Bajo',
+                center: 'EQUILIBRIO',
+              }}
+              points={nolanPoints}
+              selectedId={activeRecord?.id ?? null}
+              onSelectPoint={setSelectedId}
+            />
 
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                  <div className="surface-recessed space-y-2 rounded p-3.5">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="text-[var(--ui-text-secondary)]">Reputación (-100 a +100)</span>
-                      <span className="font-mono-tech text-sm font-bold text-[var(--ui-accent)]">
-                        {activeRecord.reputation >= 0
-                          ? `+${activeRecord.reputation}`
-                          : activeRecord.reputation}
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={-100}
-                      max={100}
-                      value={activeRecord.reputation}
-                      onChange={(e) =>
-                        void handleAdjustAxes(Number(e.target.value), activeRecord.notoriety)
-                      }
-                      className="w-full accent-[var(--ui-accent)]"
-                    />
-                    <div className="flex gap-1.5">
-                      {[-10, -5, 5, 10].map((d) => (
-                        <button
-                          key={d}
-                          type="button"
-                          onClick={() =>
-                            void handleAdjustAxes(
-                              activeRecord.reputation + d,
-                              activeRecord.notoriety,
-                            )
-                          }
-                          className="btn-slate font-mono-tech flex-1 rounded py-1 text-[11px]"
-                        >
-                          {d > 0 ? `+${d}` : d}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="surface-recessed space-y-2 rounded p-3.5">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="text-[var(--ui-text-secondary)]">Notoriedad / Exposición (0 a 100)</span>
-                      <span className="font-mono-tech text-sm font-bold text-[var(--ui-text)]">
-                        {activeRecord.notoriety}
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={100}
-                      value={activeRecord.notoriety}
-                      onChange={(e) =>
-                        void handleAdjustAxes(activeRecord.reputation, Number(e.target.value))
-                      }
-                      className="w-full accent-[var(--ui-accent)]"
-                    />
-                    <p className="text-[11px] text-[var(--ui-text-muted)]">
-                      A mayor notoriedad, más peso en Intimidación pero más difícil pasar inadvertidos en Engaño.
-                    </p>
-                  </div>
-                </div>
-              </section>
-
-              <ReputationCalculatorCard
-                targetName={activeRecord.targetName}
-                reputation={activeRecord.reputation}
-                notoriety={activeRecord.notoriety}
+            {activeRecord && activeTier ? (
+              <OpinionActiveRecordPanel
+                activeRecord={activeRecord}
+                activeTier={activeTier}
                 tiers={opinion.tiers}
+                currentDateIso={campaign.currentDateIso}
+                incidentSummary={incidentSummary}
+                repDelta={repDelta}
+                notDelta={notDelta}
+                syncToTimeline={syncToTimeline}
+                onAdjustAxes={(rep, not) => void handleAdjustAxes(rep, not)}
+                onIncidentSummaryChange={setIncidentSummary}
+                onRepDeltaChange={setRepDelta}
+                onNotDeltaChange={setNotDelta}
+                onSyncToTimelineChange={setSyncToTimeline}
+                onLogIncident={(e) => void handleLogIncident(e)}
               />
-
-              {/* Incident logger synced bi-directionally with Timeline */}
-              <form
-                onSubmit={(e) => void handleLogIncident(e)}
-                className="surface-raised space-y-3 rounded-md p-5 text-xs"
-              >
-                <div className="flex items-center gap-2 text-[var(--ui-accent)]">
-                  <TrendingUp className="h-4 w-4" />
-                  <h3 className="font-display text-sm font-bold text-[var(--ui-text)]">
-                    Registrar Evento que Modifica Opinión
-                  </h3>
-                </div>
-                <div className="grid grid-cols-1 gap-2 md:grid-cols-12">
-                  <input
-                    type="text"
-                    required
-                    value={incidentSummary}
-                    onChange={(e) => setIncidentSummary(e.target.value)}
-                    placeholder="Qué ocurrió (ej. Salvaron la caravana de acero)..."
-                    className="surface-recessed rounded px-3 py-2 text-[var(--ui-text)] md:col-span-6"
-                  />
-                  <input
-                    type="number"
-                    min={-100}
-                    max={100}
-                    value={repDelta}
-                    onChange={(e) => setRepDelta(Number(e.target.value) || 0)}
-                    aria-label="Cambio de reputación"
-                    className="surface-recessed font-mono-tech rounded px-2 py-2 text-center md:col-span-2"
-                  />
-                  <input
-                    type="number"
-                    min={-100}
-                    max={100}
-                    value={notDelta}
-                    onChange={(e) => setNotDelta(Number(e.target.value) || 0)}
-                    aria-label="Cambio de notoriedad"
-                    className="surface-recessed font-mono-tech rounded px-2 py-2 text-center md:col-span-2"
-                  />
-                  <button
-                    type="submit"
-                    className="btn-brass rounded px-3 py-2 font-semibold md:col-span-2"
-                  >
-                    Registrar
-                  </button>
-                </div>
-                <label className="inline-flex items-center gap-2 text-[var(--ui-text-secondary)]">
-                  <input
-                    type="checkbox"
-                    checked={syncToTimeline}
-                    onChange={(e) => setSyncToTimeline(e.target.checked)}
-                  />
-                  Guardar automáticamente como pin en Crónicas del Tiempo ({campaign.currentDateIso})
-                </label>
-
-                {activeRecord.incidents.length > 0 && (
-                  <ul className="space-y-1.5 border-t border-[var(--ui-border)] pt-3">
-                    {activeRecord.incidents.slice(0, 10).map((inc) => (
-                      <li
-                        key={inc.id}
-                        className="surface-recessed flex items-center justify-between gap-2 rounded px-3 py-1.5"
-                      >
-                        <span className="text-[var(--ui-text)]">
-                          <span className="font-mono-tech mr-2 text-[var(--ui-text-muted)]">
-                            {inc.dateIso}
-                          </span>
-                          {inc.summary}
-                        </span>
-                        <span className="font-mono-tech shrink-0 text-[var(--ui-accent)]">
-                          Rep {inc.reputationDelta >= 0 ? `+${inc.reputationDelta}` : inc.reputationDelta} · Not{' '}
-                          {inc.notorietyDelta >= 0 ? `+${inc.notorietyDelta}` : inc.notorietyDelta}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </form>
-            </div>
-          ) : (
-            <div className="p-8 text-center text-xs text-[var(--ui-text-muted)]">
-              Agrega un Reino o Facción desde la barra lateral para comenzar a seguir su opinión pública.
-            </div>
-          )
+            ) : (
+              <div className="surface-raised rounded-md p-8 text-center text-xs text-[var(--ui-text-muted)]">
+                Agrega un Reino o Facción desde la barra lateral para comenzar a seguir su opinión pública.
+              </div>
+            )}
+          </div>
         }
       />
 
@@ -553,6 +482,14 @@ export default function PublicOpinionModule({
         tiers={opinion.tiers}
         onClose={() => setTiersModalOpen(false)}
         onSave={handleSaveTiers}
+      />
+
+      <QuickRegisterWorldEntityModal
+        open={quickEntityOpen}
+        defaultTab="kingdom"
+        existingKingdoms={campaign.worldAtlas.kingdoms}
+        onClose={() => setQuickEntityOpen(false)}
+        onCreated={handleQuickEntityCreated}
       />
     </>
   );

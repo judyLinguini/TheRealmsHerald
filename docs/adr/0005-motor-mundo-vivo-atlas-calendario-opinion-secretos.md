@@ -15,17 +15,23 @@ Con las 6 herramientas iniciales de Oleada 1 operando en producción sobre Cloud
 - **Facciones (`WorldFaction`)** definidas como grupos con propósito específico y asociadas obligatoriamente al menos a **1 Reino** (`kingdomIds: min(1)`).
 - **PNJs (`WorldNpcEntity`)** en *Caras en la Multitud* obligados a vincularse al menos a **1 Facción** (`factionIds`), derivando automáticamente su(s) Reino(s) para mantener integridad referencial en toda la suite (manteniendo migración retrocompatible para campañas ya guardadas en IndexedDB).
 
-### 2. Mapa Interactivo Local-First (`src/modules/atlas/`)
-- Carga de mapas en formato JPG/PNG/WebP comprimidos localmente en IndexedDB mediante `ImageAssetService` + `validateSafeImageUrl` (sin dependencias de CDN ni URLs inseguras).
-- Coordenadas normalizadas (`0..100%`) independientes de resolución para **Pines de lugares** y **Polígonos de dominios de reino**, incluyendo **Territorios en disputa** con patrón rayado SVG y trazo discontinuo para fronteras difusas.
+### 2. Mapa Interactivo Local-First, Disputas Automáticas y Jerarquía de Submapas (`src/modules/atlas/`, `src/core/world/polygonGeometry.ts`)
+- **Atlas 100% opcional:** El registro de Reinos y Facciones puede realizarse al vuelo desde *Caras en la Multitud*, *La Voz del Pueblo* o *Crónicas del Tiempo* mediante `QuickRegisterWorldEntityModal` (`src/shared/ui/`), sin obligar a abrir el Atlas.
+- Carga de mapas en formato JPG/PNG/WebP comprimidos localmente en IndexedDB (`ImageAssetService` + `validateSafeImageUrl`), con navegación escalada para mapas continentales (zoom `50%–400%`, arrastre fluido *pan*, rueda del mouse y compensación de escala de pines).
+- **Territorios en Disputa Automáticos (`polygonGeometry.ts`):** triangulación por *ear-clipping* + recorte de Sutherland-Hodgman en TypeScript puro para detectar e iluminar automáticamente la región de intersección cuando se superponen polígonos de dominios pertenecientes a reinos distintos.
+- **Áreas en Conflicto:** bandera manual `inConflict` separada visualmente (trama carmesí) para frentes de guerra o escaramuzas activas.
+- **Navegación multi-mapa (`WorldMapLayer`):** cada área territorial puede vincularse a un submapa hijo (`linkedMapId`) con *breadcrumbs* jerárquicos (`Continente › Reino › Región › Ciudad › Mazmorra`).
 - Proyección a Segunda Pantalla filtrada mediante `buildPublicMapSummary()` (CWE-200: excluye `gmNotes`, pines marcados como `secret` y entidades con `isPublic === false`).
 
-### 3. Motor de Calendario Custom y Línea Temporal (`src/core/world/timelineEngine.ts`)
-- Configuración primaria flexible: días por semana, meses con días constantes o variables (calculando total de días/año), festividades fijas, **estaciones configurables (4 por defecto)** con fechas fijas de inicio y `weatherHint` preparadas para el futuro módulo de Clima, y **eras históricas irregulares** (`startYear` → `endYear | null`).
+### 3. Motor de Calendario (Gregoriano / Harptos / Custom), Sesiones y Línea Temporal (`src/core/world/timelineEngine.ts`)
+- Cambio explícito e inmediato entre **Gregoriano** (`365 días`, meses variables), **Forgotten Realms (Harptos)** (`360 días`, décadas de 10 días y festivales clásicos) y **Personalizado** en un modal de altura fija (evitando saltos visuales al cambiar pestañas).
+- Configuración primaria flexible: días por semana, meses con días constantes o variables, festividades fijas, **estaciones configurables (4 por defecto)** con `weatherHint` preparadas para el módulo de Clima, y **eras históricas irregulares**.
+- **Calendario interactivo de sesiones (`CampaignCalendarGrid`):** permite marcar visualmente qué días de campaña transcurrieron en cada sesión y conservar una bitácora estructurada (`TimelineSessionRecord`).
 - Pines de hitos (`Suceso / Jugador / Mundo`) con trazabilidad de quién los recuerda, plazos futuros (*countdowns*) y sincronización bidireccional con *La Voz del Pueblo* y *La Voz del Conejo*.
 
-### 4. Opinión Pública en 2 Ejes y Calculadora Ágil (`src/core/world/publicOpinionEngine.ts`)
+### 4. Opinión Pública en 2 Ejes, Diagrama de Nolan Reutilizable y Calculadora Ágil (`src/core/world/publicOpinionEngine.ts`, `src/shared/ui/NolanDiagram.tsx`)
 - Dos ejes independientes por Reino/Facción/Dominio: **Reputación (`-100..+100`)** y **Notoriedad (`0..100`)**.
+- **Diagrama de Nolan SVG reutilizable (`src/shared/ui/NolanDiagram.tsx`):** rombo biyectivo interactivo en `src/shared/ui/` que representa la postura del grupo frente a los gobiernos y está desacoplado por props genéricas para reutilizarse directamente en el futuro módulo *Círculos de Poder* (relaciones entre Reinos).
 - Márgenes y tramos (`OpinionTierBracket[]`) 100% personalizables por el DM (porcentaje de precios, modificadores de Persuasión, Intimidación, Engaño y actitud de guardias).
 - Calculadora ágil en vivo de precios y CD efectiva de tiradas sociales con prueba rápida de `1d20` vía `DiceEngine` y registro bidireccional de incidentes en *Crónicas del Tiempo*.
 
@@ -36,5 +42,5 @@ Con las 6 herramientas iniciales de Oleada 1 operando en producción sobre Cloud
 
 ## Consecuencias
 
-- **Positivas:** Los 4 pilares de *The Realm's Herald* quedan activos, cohesionados mediante `src/core/` y `EventBus`, manteniendo 100% funcionamiento offline y cero costo operativo en Cloudflare.
-- **Trade-offs:** Las campañas creadas antes de Oleada 2 heredan el Atlas inicial sintético mediante defaults retrocompatibles en `CampaignSchema`, permitiendo ajustar o reemplazar reinos/facciones sin pérdida de datos.
+- **Positivas:** Los 4 pilares de *The Realm's Herald* quedan activos, cohesionados mediante `src/core/`, `src/shared/ui/` y `EventBus`, manteniendo 100% funcionamiento offline y cero costo operativo en Cloudflare.
+- **Trade-offs:** Las campañas creadas antes de Oleada 2 heredan el Atlas inicial sintético mediante defaults retrocompatibles en `CampaignSchema`, permitiendo ajustar o reemplazar reinos/facciones sin pérdida de datos y sin requerir abrir el Atlas.

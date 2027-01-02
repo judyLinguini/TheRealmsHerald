@@ -1,34 +1,39 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
-  Check,
+  ChevronRight,
   Eye,
   EyeOff,
-  MapPin as MapPinIcon,
+  Maximize2,
   MonitorPlay,
-  MousePointer2,
-  Pentagon,
-  Trash2,
   Upload,
-  X,
 } from 'lucide-react';
 import type { ActionLogEntry, Campaign } from '@core/campaign/schemas';
 import { eventBus } from '@core/events/EventBus';
 import { pickLocale, type SupportedLocale } from '@core/i18n/translations';
 import { readAndCompressImageFile } from '@core/storage/ImageAssetService';
+import { computeOverlappingDisputedZones } from '@core/world/polygonGeometry';
 import {
   buildPublicMapSummary,
+  createChildMapForTerritory,
+  getActiveAtlasMap,
+  getMapBreadcrumbTrail,
+  getNormalizedAtlasMaps,
+  isTerritoryMarkedConflict,
+  updateAtlasMapLayer,
   type MapPin,
-  type MapPinKind,
   type MapPoint,
+  type MapScale,
   type MapTerritory,
   type WorldAtlasState,
   type WorldFaction,
   type WorldKingdom,
+  type WorldMapLayer,
 } from '@core/world/worldAtlas';
 import { broadcastPlayerProjection } from '@shared/screen/PlayerProjectionBridge';
 import { SegmentedTabs } from '@shared/ui/SegmentedTabs';
 import { useToast } from '@shared/ui/ToastProvider';
 import { ToolWorkspaceLayout } from '@shared/ui/ToolWorkspaceLayout';
+import { AtlasSidebarContent } from './AtlasSidebarContent';
 import { InteractiveWorldMap, type MapInteractionMode } from './InteractiveWorldMap';
 import { FactionsPanel, KingdomsPanel } from './KingdomsFactionsPanels';
 
@@ -38,25 +43,52 @@ export interface AtlasModuleProps {
   readonly onSaveCampaign: (updated: Campaign, sourceModule: string) => Promise<void>;
 }
 
+const SCALE_LABELS: Record<MapScale, string> = {
+  continent: 'Continente',
+  kingdom: 'Reino',
+  region: 'Región',
+  city: 'Ciudad',
+  dungeon: 'Mazmorra',
+};
+
+const MIN_ZOOM = 0.5;
+const MAX_ZOOM = 4.0;
+
+function clampZoom(next: number): number {
+  return Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Number(next.toFixed(2))));
+}
+
 export default function AtlasModule({ campaign, locale, onSaveCampaign }: AtlasModuleProps) {
   const { notify } = useToast();
   const atlas = campaign.worldAtlas;
 
+  const allMaps = useMemo(() => getNormalizedAtlasMaps(atlas), [atlas]);
+  const activeMap = useMemo(() => getActiveAtlasMap(atlas), [atlas]);
+  const breadcrumbs = useMemo(
+    () => getMapBreadcrumbTrail(allMaps, activeMap.id),
+    [allMaps, activeMap.id],
+  );
+  const disputedZones = useMemo(
+    () => computeOverlappingDisputedZones(activeMap.territories, atlas.kingdoms),
+    [activeMap.territories, atlas.kingdoms],
+  );
+
   const [activeTab, setActiveTab] = useState<'map' | 'kingdoms' | 'factions'>('map');
   const [mapMode, setMapMode] = useState<MapInteractionMode>('inspect');
   const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState<{ readonly x: number; readonly y: number }>({ x: 0, y: 0 });
   const [showSecretPins, setShowSecretPins] = useState(true);
-  const [selectedPinId, setSelectedPinId] = useState<string | null>(atlas.map.pins[0]?.id ?? null);
+  const [selectedPinId, setSelectedPinId] = useState<string | null>(activeMap.pins[0]?.id ?? null);
   const [selectedTerritoryId, setSelectedTerritoryId] = useState<string | null>(null);
 
   const [draftPoints, setDraftPoints] = useState<MapPoint[]>([]);
   const [newTerritoryName, setNewTerritoryName] = useState('');
   const [newTerritoryKingdomId, setNewTerritoryKingdomId] = useState(atlas.kingdoms[0]?.id ?? '');
-  const [newTerritoryDisputed, setNewTerritoryDisputed] = useState(false);
+  const [newTerritoryConflict, setNewTerritoryConflict] = useState(false);
 
-  const selectedPin = atlas.map.pins.find((p) => p.id === selectedPinId) ?? null;
+  const selectedPin = activeMap.pins.find((p) => p.id === selectedPinId) ?? null;
   const selectedTerritory =
-    atlas.map.territories.find((t) => t.id === selectedTerritoryId) ?? null;
+    activeMap.territories.find((t) => t.id === selectedTerritoryId) ?? null;
 
   async function saveAtlas(nextAtlas: WorldAtlasState, summary: string): Promise<void> {
     const logEntry: ActionLogEntry = {
@@ -84,15 +116,62 @@ export default function AtlasModule({ campaign, locale, onSaveCampaign }: AtlasM
     });
   }
 
+  async function saveActiveLayer(nextLayer: WorldMapLayer, summary: string): Promise<void> {
+    const nextAtlas = updateAtlasMapLayer(atlas, nextLayer);
+    await saveAtlas(nextAtlas, summary);
+  }
+
+  function resetViewport(): void {
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+  }
+
+  async function handleNavigateMap(targetMapId: string): Promise<void> {
+    if (!allMaps.some((m) => m.id === targetMapId)) return;
+    await saveAtlas(
+      { ...atlas, maps: [...allMaps], activeMapId: targetMapId },
+      'Navegación a submapa del Atlas.',
+    );
+    setSelectedPinId(null);
+    setSelectedTerritoryId(null);
+    setDraftPoints([]);
+    setMapMode('inspect');
+    resetViewport();
+  }
+
+  async function handleCreateChildMap(territory: MapTerritory): Promise<void> {
+    const childLayer = createChildMapForTerritory(activeMap, territory);
+    const updatedParent: WorldMapLayer = {
+      ...activeMap,
+      territories: activeMap.territories.map((t) =>
+        t.id === territory.id ? { ...t, linkedMapId: childLayer.id } : t,
+      ),
+    };
+    const withParent = updateAtlasMapLayer(atlas, updatedParent);
+    const withChild = updateAtlasMapLayer(withParent, childLayer);
+    await saveAtlas(
+      { ...withChild, activeMapId: childLayer.id },
+      `Submapa "${childLayer.title}" creado para el área.`,
+    );
+    setSelectedPinId(null);
+    setSelectedTerritoryId(null);
+    resetViewport();
+    notify(`Submapa "${childLayer.title}" creado y abierto.`, 'success');
+  }
+
   async function handleUploadMapImage(file: File | undefined): Promise<void> {
     if (!file) return;
     try {
-      const dataUrl = await readAndCompressImageFile(file, 1920, 0.86);
-      await saveAtlas(
-        { ...atlas, map: { ...atlas.map, imageUrl: dataUrl } },
-        'Imagen de mapa del mundo cargada en IndexedDB.',
+      const dataUrl = await readAndCompressImageFile(file, 2400, 0.86);
+      await saveActiveLayer(
+        { ...activeMap, imageUrl: dataUrl },
+        `Imagen cargada para el mapa "${activeMap.title}".`,
       );
-      notify(pickLocale(locale, 'Mapa cargado y optimizado offline.', 'Map image loaded offline.'), 'success');
+      resetViewport();
+      notify(
+        pickLocale(locale, 'Mapa cargado y optimizado offline.', 'Map image loaded offline.'),
+        'success',
+      );
     } catch (error) {
       notify(error instanceof Error ? error.message : 'No se pudo cargar la imagen del mapa.', 'error');
     }
@@ -113,9 +192,9 @@ export default function AtlasModule({ campaign, locale, onSaveCampaign }: AtlasM
         isPublic: true,
         linkedEventId: '',
       };
-      await saveAtlas(
-        { ...atlas, map: { ...atlas.map, pins: [...atlas.map.pins, newPin] } },
-        `Marcador "${newPin.label}" añadido al mapa.`,
+      await saveActiveLayer(
+        { ...activeMap, pins: [...activeMap.pins, newPin] },
+        `Marcador "${newPin.label}" añadido en "${activeMap.title}".`,
       );
       setSelectedPinId(newPin.id);
       setSelectedTerritoryId(null);
@@ -137,22 +216,23 @@ export default function AtlasModule({ campaign, locale, onSaveCampaign }: AtlasM
     const territory: MapTerritory = {
       id: `terr-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
       name: newTerritoryName.trim(),
-      kingdomId: newTerritoryKingdomId,
-      disputed: newTerritoryDisputed,
-      contendingKingdomIds: newTerritoryDisputed
-        ? atlas.kingdoms.slice(0, 2).map((k) => k.id)
-        : [],
-      color: newTerritoryDisputed ? '#b84a39' : kingdom?.color ?? '#c28a3a',
+      kingdomId: newTerritoryConflict ? '' : newTerritoryKingdomId,
+      disputed: false,
+      inConflict: newTerritoryConflict,
+      contendingKingdomIds: [],
+      linkedMapId: '',
+      color: newTerritoryConflict ? '#b84a39' : kingdom?.color ?? '#c28a3a',
       points: [...draftPoints],
-      notes: newTerritoryDisputed ? 'Frontera difusa o territorio en disputa.' : '',
+      notes: newTerritoryConflict ? 'Área en conflicto activo.' : '',
       isPublic: true,
     };
-    await saveAtlas(
-      { ...atlas, map: { ...atlas.map, territories: [...atlas.map.territories, territory] } },
-      `Territorio "${territory.name}" trazado en el mapa.`,
+    await saveActiveLayer(
+      { ...activeMap, territories: [...activeMap.territories, territory] },
+      `Área "${territory.name}" trazada en "${activeMap.title}".`,
     );
     setDraftPoints([]);
     setNewTerritoryName('');
+    setNewTerritoryConflict(false);
     setSelectedTerritoryId(territory.id);
     setSelectedPinId(null);
     setMapMode('inspect');
@@ -160,34 +240,34 @@ export default function AtlasModule({ campaign, locale, onSaveCampaign }: AtlasM
 
   async function updateSelectedPin(patch: Partial<MapPin>): Promise<void> {
     if (!selectedPin) return;
-    const nextPins = atlas.map.pins.map((p) => (p.id === selectedPin.id ? { ...p, ...patch } : p));
-    await saveAtlas({ ...atlas, map: { ...atlas.map, pins: nextPins } }, `Pin "${selectedPin.label}" actualizado.`);
+    const nextPins = activeMap.pins.map((p) => (p.id === selectedPin.id ? { ...p, ...patch } : p));
+    await saveActiveLayer({ ...activeMap, pins: nextPins }, `Pin "${selectedPin.label}" actualizado.`);
   }
 
   async function deleteSelectedPin(): Promise<void> {
     if (!selectedPin) return;
-    const nextPins = atlas.map.pins.filter((p) => p.id !== selectedPin.id);
-    await saveAtlas({ ...atlas, map: { ...atlas.map, pins: nextPins } }, `Pin "${selectedPin.label}" eliminado.`);
+    const nextPins = activeMap.pins.filter((p) => p.id !== selectedPin.id);
+    await saveActiveLayer({ ...activeMap, pins: nextPins }, `Pin "${selectedPin.label}" eliminado.`);
     setSelectedPinId(null);
   }
 
   async function updateSelectedTerritory(patch: Partial<MapTerritory>): Promise<void> {
     if (!selectedTerritory) return;
-    const nextTerrs = atlas.map.territories.map((t) =>
+    const nextTerrs = activeMap.territories.map((t) =>
       t.id === selectedTerritory.id ? { ...t, ...patch } : t,
     );
-    await saveAtlas(
-      { ...atlas, map: { ...atlas.map, territories: nextTerrs } },
-      `Territorio "${selectedTerritory.name}" actualizado.`,
+    await saveActiveLayer(
+      { ...activeMap, territories: nextTerrs },
+      `Área "${selectedTerritory.name}" actualizada.`,
     );
   }
 
   async function deleteSelectedTerritory(): Promise<void> {
     if (!selectedTerritory) return;
-    const nextTerrs = atlas.map.territories.filter((t) => t.id !== selectedTerritory.id);
-    await saveAtlas(
-      { ...atlas, map: { ...atlas.map, territories: nextTerrs } },
-      `Territorio "${selectedTerritory.name}" eliminado.`,
+    const nextTerrs = activeMap.territories.filter((t) => t.id !== selectedTerritory.id);
+    await saveActiveLayer(
+      { ...activeMap, territories: nextTerrs },
+      `Área "${selectedTerritory.name}" eliminada.`,
     );
     setSelectedTerritoryId(null);
   }
@@ -223,21 +303,24 @@ export default function AtlasModule({ campaign, locale, onSaveCampaign }: AtlasM
   }
 
   function handleProjectPublicMap(): void {
-    const safe = buildPublicMapSummary(atlas.map);
+    const safe = buildPublicMapSummary(activeMap);
     const locationsText = safe.publicPins
       .map((p) => `*${p.label}*${p.domainName ? ` (${p.domainName})` : ''}: ${p.description || 'Lugar señalado'}`)
       .join('\n');
-    const disputedText = safe.publicTerritories
-      .filter((t) => t.disputed)
-      .map((t) => `Frontera en disputa: *${t.name}* — ${t.notes}`)
+    const conflictText = safe.publicTerritories
+      .filter((t) => isTerritoryMarkedConflict(t))
+      .map((t) => `Área en conflicto: *${t.name}* — ${t.notes}`)
+      .join('\n');
+    const autoDisputedText = disputedZones
+      .map((z) => `Territorio en disputa: *${z.kingdomNames[0]} ↔ ${z.kingdomNames[1]}*`)
       .join('\n');
 
     broadcastPlayerProjection({
       campaignId: campaign.id,
       kind: 'document',
       title: safe.title,
-      subtitle: `${safe.publicPins.length} lugares públicos · ${safe.publicTerritories.length} territorios`,
-      rawBody: [locationsText, disputedText].filter(Boolean).join('\n\n') || 'Mapa regional activo.',
+      subtitle: `${SCALE_LABELS[activeMap.scale]} · ${safe.publicPins.length} lugares públicos`,
+      rawBody: [locationsText, autoDisputedText, conflictText].filter(Boolean).join('\n\n') || 'Mapa activo.',
       imageUrl: safe.imageUrl || undefined,
       themeClass: 'texture-clean font-royal',
     });
@@ -251,7 +334,7 @@ export default function AtlasModule({ campaign, locale, onSaveCampaign }: AtlasM
         <div className="space-y-3 px-5 py-3.5">
           <div>
             <span className="font-mono-tech text-[11px] tracking-wider text-[var(--ui-accent)] uppercase">
-              Mundo Vivo · Jerarquía y Cartografía
+              Mundo Vivo · Cartografía Opcional
             </span>
             <h1 className="font-display text-lg font-bold text-[var(--ui-text)]">
               {pickLocale(locale, 'Atlas y Mapa del Mundo', 'World Atlas & Map')}
@@ -274,11 +357,14 @@ export default function AtlasModule({ campaign, locale, onSaveCampaign }: AtlasM
         <AtlasSidebarContent
           activeTab={activeTab}
           atlas={atlas}
+          activeMap={activeMap}
+          allMaps={allMaps}
+          disputedZones={disputedZones}
           mapMode={mapMode}
           draftPoints={draftPoints}
           newTerritoryName={newTerritoryName}
           newTerritoryKingdomId={newTerritoryKingdomId}
-          newTerritoryDisputed={newTerritoryDisputed}
+          newTerritoryConflict={newTerritoryConflict}
           selectedPin={selectedPin}
           selectedTerritory={selectedTerritory}
           onChangeMode={(next) => {
@@ -287,7 +373,7 @@ export default function AtlasModule({ campaign, locale, onSaveCampaign }: AtlasM
           }}
           onTerritoryNameChange={setNewTerritoryName}
           onTerritoryKingdomChange={setNewTerritoryKingdomId}
-          onTerritoryDisputedChange={setNewTerritoryDisputed}
+          onTerritoryConflictChange={setNewTerritoryConflict}
           onFinishTerritory={() => void handleFinishTerritory()}
           onCancelTerritory={() => {
             setDraftPoints([]);
@@ -297,6 +383,8 @@ export default function AtlasModule({ campaign, locale, onSaveCampaign }: AtlasM
           onDeletePin={() => void deleteSelectedPin()}
           onUpdateTerritory={(patch) => void updateSelectedTerritory(patch)}
           onDeleteTerritory={() => void deleteSelectedTerritory()}
+          onCreateChildMap={(territory) => void handleCreateChildMap(territory)}
+          onNavigateMap={(mapId) => void handleNavigateMap(mapId)}
         />
       }
       sidebarFooter={
@@ -326,52 +414,37 @@ export default function AtlasModule({ campaign, locale, onSaveCampaign }: AtlasM
       }
       stageToolbar={
         activeTab === 'map' ? (
-          <>
-            <div className="flex items-center gap-2">
-              <span className="font-mono-tech text-xs text-[var(--ui-text-secondary)]">
-                {atlas.map.title}
-              </span>
-              <button
-                type="button"
-                onClick={() => setShowSecretPins((prev) => !prev)}
-                className="btn-slate inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px]"
-              >
-                {showSecretPins ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
-                {showSecretPins ? 'Secretos visibles' : 'Solo público'}
-              </button>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setZoom((z) => Math.max(0.6, Number((z - 0.15).toFixed(2))))}
-                className="btn-slate rounded px-2 py-0.5 text-xs"
-              >
-                -
-              </button>
-              <span className="font-mono-tech w-11 text-center text-xs">{Math.round(zoom * 100)}%</span>
-              <button
-                type="button"
-                onClick={() => setZoom((z) => Math.min(1.8, Number((z + 0.15).toFixed(2))))}
-                className="btn-slate rounded px-2 py-0.5 text-xs"
-              >
-                +
-              </button>
-            </div>
-          </>
+          <AtlasMapToolbar
+            breadcrumbs={breadcrumbs}
+            activeMap={activeMap}
+            zoom={zoom}
+            showSecretPins={showSecretPins}
+            onNavigateMap={(id) => void handleNavigateMap(id)}
+            onChangeScale={(scale) =>
+              void saveActiveLayer({ ...activeMap, scale }, `Escala cambiada a ${SCALE_LABELS[scale]}.`)
+            }
+            onToggleSecrets={() => setShowSecretPins((prev) => !prev)}
+            onZoomChange={(next) => setZoom(clampZoom(next))}
+            onResetView={resetViewport}
+          />
         ) : undefined
       }
       stageContent={
-        <div key={activeTab} className="animate-panel-reveal">
+        <div key={`${activeTab}-${activeMap.id}`} className="animate-panel-reveal">
           {activeTab === 'map' && (
             <InteractiveWorldMap
-              map={atlas.map}
+              map={activeMap}
               kingdoms={atlas.kingdoms}
+              disputedZones={disputedZones}
               mode={mapMode}
               zoom={zoom}
+              pan={pan}
               showSecretPins={showSecretPins}
               selectedPinId={selectedPinId}
               selectedTerritoryId={selectedTerritoryId}
               draftPoints={draftPoints}
+              onPanChange={setPan}
+              onZoomStep={(delta) => setZoom((z) => clampZoom(z + delta))}
               onCanvasClick={(pt) => void handleCanvasClick(pt)}
               onSelectPin={(id) => {
                 setSelectedPinId(id);
@@ -381,6 +454,7 @@ export default function AtlasModule({ campaign, locale, onSaveCampaign }: AtlasM
                 setSelectedTerritoryId(id);
                 setSelectedPinId(null);
               }}
+              onOpenLinkedMap={(mapId) => void handleNavigateMap(mapId)}
             />
           )}
           {activeTab === 'kingdoms' && (
@@ -407,248 +481,102 @@ export default function AtlasModule({ campaign, locale, onSaveCampaign }: AtlasM
   );
 }
 
-function AtlasSidebarContent(props: {
-  readonly activeTab: 'map' | 'kingdoms' | 'factions';
-  readonly atlas: WorldAtlasState;
-  readonly mapMode: MapInteractionMode;
-  readonly draftPoints: readonly MapPoint[];
-  readonly newTerritoryName: string;
-  readonly newTerritoryKingdomId: string;
-  readonly newTerritoryDisputed: boolean;
-  readonly selectedPin: MapPin | null;
-  readonly selectedTerritory: MapTerritory | null;
-  readonly onChangeMode: (mode: MapInteractionMode) => void;
-  readonly onTerritoryNameChange: (val: string) => void;
-  readonly onTerritoryKingdomChange: (val: string) => void;
-  readonly onTerritoryDisputedChange: (val: boolean) => void;
-  readonly onFinishTerritory: () => void;
-  readonly onCancelTerritory: () => void;
-  readonly onUpdatePin: (patch: Partial<MapPin>) => void;
-  readonly onDeletePin: () => void;
-  readonly onUpdateTerritory: (patch: Partial<MapTerritory>) => void;
-  readonly onDeleteTerritory: () => void;
+function AtlasMapToolbar({
+  breadcrumbs,
+  activeMap,
+  zoom,
+  showSecretPins,
+  onNavigateMap,
+  onChangeScale,
+  onToggleSecrets,
+  onZoomChange,
+  onResetView,
+}: {
+  readonly breadcrumbs: readonly WorldMapLayer[];
+  readonly activeMap: WorldMapLayer;
+  readonly zoom: number;
+  readonly showSecretPins: boolean;
+  readonly onNavigateMap: (mapId: string) => void;
+  readonly onChangeScale: (scale: MapScale) => void;
+  readonly onToggleSecrets: () => void;
+  readonly onZoomChange: (nextZoom: number) => void;
+  readonly onResetView: () => void;
 }) {
-  if (props.activeTab !== 'map') {
-    return (
-      <div className="space-y-3 text-xs text-[var(--ui-text-secondary)]">
-        <p>
-          <strong>Jerarquía activa:</strong> los Reinos se registran aquí, cada Facción pertenece al
-          menos a 1 Reino, y cada PNJ en <em>Caras en la Multitud</em> se vincula al menos a 1
-          Facción.
-        </p>
-        <div className="surface-recessed rounded p-3 font-mono-tech text-[11px]">
-          <div>Reinos: {props.atlas.kingdoms.length}</div>
-          <div>Facciones: {props.atlas.factions.length}</div>
-          <div>Pines en mapa: {props.atlas.map.pins.length}</div>
-          <div>Territorios: {props.atlas.map.territories.length}</div>
-        </div>
-      </div>
-    );
-  }
-
   return (
-    <div className="space-y-4">
-      <div className="grid grid-cols-3 gap-1.5">
+    <>
+      <nav aria-label="Jerarquía de mapas" className="flex flex-wrap items-center gap-1 text-xs">
+        {breadcrumbs.map((layer, idx) => {
+          const isLast = idx === breadcrumbs.length - 1;
+          return (
+            <span key={layer.id} className="inline-flex items-center gap-1">
+              {idx > 0 && <ChevronRight className="h-3.5 w-3.5 text-[var(--ui-text-muted)]" />}
+              <button
+                type="button"
+                disabled={isLast}
+                onClick={() => onNavigateMap(layer.id)}
+                className={`rounded px-1.5 py-0.5 transition-colors duration-250 ${
+                  isLast
+                    ? 'font-semibold text-[var(--ui-accent)]'
+                    : 'text-[var(--ui-text-secondary)] hover:bg-[var(--ui-surface-elevated)] hover:text-[var(--ui-text)]'
+                }`}
+              >
+                {layer.title}
+              </button>
+            </span>
+          );
+        })}
+
+        <select
+          aria-label="Escala del mapa"
+          value={activeMap.scale}
+          onChange={(e) => onChangeScale(e.target.value as MapScale)}
+          className="surface-recessed ml-2 rounded px-2 py-0.5 text-[11px] text-[var(--ui-text-secondary)]"
+        >
+          {(Object.keys(SCALE_LABELS) as MapScale[]).map((sc) => (
+            <option key={sc} value={sc}>
+              Escala: {SCALE_LABELS[sc]}
+            </option>
+          ))}
+        </select>
+
         <button
           type="button"
-          onClick={() => props.onChangeMode('inspect')}
-          className={`flex flex-col items-center gap-1 rounded border p-2 text-[11px] ${
-            props.mapMode === 'inspect'
-              ? 'border-[var(--ui-accent)] bg-[var(--ui-surface-elevated)] text-[var(--ui-accent)]'
-              : 'border-[var(--ui-border)] bg-[var(--ui-input)] text-[var(--ui-text-secondary)]'
-          }`}
+          onClick={onToggleSecrets}
+          className="btn-slate ml-1 inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px]"
         >
-          <MousePointer2 className="h-3.5 w-3.5" />
-          Explorar
+          {showSecretPins ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
+          {showSecretPins ? 'Secretos visibles' : 'Solo público'}
+        </button>
+      </nav>
+
+      <div className="flex items-center gap-1.5">
+        <button
+          type="button"
+          onClick={() => onZoomChange(zoom - 0.25)}
+          className="btn-slate rounded px-2 py-0.5 text-xs"
+          aria-label="Alejar mapa"
+        >
+          -
+        </button>
+        <span className="font-mono-tech w-12 text-center text-xs">{Math.round(zoom * 100)}%</span>
+        <button
+          type="button"
+          onClick={() => onZoomChange(zoom + 0.25)}
+          className="btn-slate rounded px-2 py-0.5 text-xs"
+          aria-label="Acercar mapa"
+        >
+          +
         </button>
         <button
           type="button"
-          onClick={() => props.onChangeMode('add_pin')}
-          className={`flex flex-col items-center gap-1 rounded border p-2 text-[11px] ${
-            props.mapMode === 'add_pin'
-              ? 'border-[var(--ui-accent)] bg-[var(--ui-surface-elevated)] text-[var(--ui-accent)]'
-              : 'border-[var(--ui-border)] bg-[var(--ui-input)] text-[var(--ui-text-secondary)]'
-          }`}
+          onClick={onResetView}
+          className="btn-slate inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px]"
+          title="Restablecer zoom y encuadre"
         >
-          <MapPinIcon className="h-3.5 w-3.5" />
-          + Pin
-        </button>
-        <button
-          type="button"
-          onClick={() => props.onChangeMode('draw_territory')}
-          className={`flex flex-col items-center gap-1 rounded border p-2 text-[11px] ${
-            props.mapMode === 'draw_territory'
-              ? 'border-[var(--ui-accent)] bg-[var(--ui-surface-elevated)] text-[var(--ui-accent)]'
-              : 'border-[var(--ui-border)] bg-[var(--ui-input)] text-[var(--ui-text-secondary)]'
-          }`}
-        >
-          <Pentagon className="h-3.5 w-3.5" />
-          + Área
+          <Maximize2 className="h-3 w-3" />
+          Ajustar
         </button>
       </div>
-
-      {props.mapMode === 'draw_territory' && (
-        <div className="surface-recessed space-y-2.5 rounded border border-[var(--ui-accent)]/50 p-3 text-xs">
-          <div className="font-semibold text-[var(--ui-accent)]">
-            Trazando polígono ({props.draftPoints.length} vértices)
-          </div>
-          <p className="text-[11px] text-[var(--ui-text-muted)]">
-            Haz clic en el mapa para agregar vértices (mínimo 3).
-          </p>
-          <input
-            type="text"
-            value={props.newTerritoryName}
-            onChange={(e) => props.onTerritoryNameChange(e.target.value)}
-            placeholder="Nombre del dominio o frontera..."
-            className="surface-recessed w-full rounded px-2.5 py-1.5 text-xs text-[var(--ui-text)]"
-          />
-          <select
-            value={props.newTerritoryKingdomId}
-            onChange={(e) => props.onTerritoryKingdomChange(e.target.value)}
-            className="surface-recessed w-full rounded px-2 py-1.5 text-xs text-[var(--ui-text)]"
-          >
-            {props.atlas.kingdoms.map((k) => (
-              <option key={k.id} value={k.id}>
-                {k.name}
-              </option>
-            ))}
-          </select>
-          <label className="flex items-center gap-2 text-xs text-[var(--ui-text)]">
-            <input
-              type="checkbox"
-              checked={props.newTerritoryDisputed}
-              onChange={(e) => props.onTerritoryDisputedChange(e.target.checked)}
-            />
-            Territorio en disputa (frontera difusa)
-          </label>
-          <div className="flex gap-1.5">
-            <button
-              type="button"
-              onClick={props.onFinishTerritory}
-              className="btn-brass inline-flex flex-1 items-center justify-center gap-1 rounded px-2.5 py-1.5 text-xs font-semibold"
-            >
-              <Check className="h-3.5 w-3.5" />
-              Cerrar área
-            </button>
-            <button
-              type="button"
-              onClick={props.onCancelTerritory}
-              className="btn-slate rounded px-2.5 py-1.5 text-xs"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        </div>
-      )}
-
-      {props.selectedPin && (
-        <div className="surface-recessed space-y-2.5 rounded p-3 text-xs">
-          <div className="flex items-center justify-between">
-            <span className="font-mono-tech text-[10px] text-[var(--ui-accent)] uppercase">
-              Pin seleccionado
-            </span>
-            <button
-              type="button"
-              onClick={props.onDeletePin}
-              className="text-[var(--ui-text-muted)] hover:text-[var(--ui-danger)]"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </button>
-          </div>
-          <input
-            type="text"
-            value={props.selectedPin.label}
-            onChange={(e) => props.onUpdatePin({ label: e.target.value })}
-            className="surface-recessed w-full rounded px-2.5 py-1.5 text-xs text-[var(--ui-text)]"
-          />
-          <div className="grid grid-cols-2 gap-1.5">
-            <select
-              value={props.selectedPin.kind}
-              onChange={(e) => props.onUpdatePin({ kind: e.target.value as MapPinKind })}
-              className="surface-recessed rounded px-2 py-1 text-xs text-[var(--ui-text)]"
-            >
-              <option value="city">Ciudad</option>
-              <option value="fortress">Fortaleza</option>
-              <option value="ruin">Ruina</option>
-              <option value="landmark">Hito</option>
-              <option value="camp">Campamento</option>
-              <option value="secret">Secreto DM</option>
-            </select>
-            <select
-              value={props.selectedPin.kingdomId}
-              onChange={(e) => props.onUpdatePin({ kingdomId: e.target.value })}
-              className="surface-recessed rounded px-2 py-1 text-xs text-[var(--ui-text)]"
-            >
-              <option value="">Sin reino</option>
-              {props.atlas.kingdoms.map((k) => (
-                <option key={k.id} value={k.id}>
-                  {k.name}
-                </option>
-              ))}
-            </select>
-          </div>
-          <input
-            type="text"
-            value={props.selectedPin.domainName}
-            onChange={(e) => props.onUpdatePin({ domainName: e.target.value })}
-            placeholder="Dominio / Región"
-            className="surface-recessed w-full rounded px-2.5 py-1 text-xs text-[var(--ui-text)]"
-          />
-          <textarea
-            rows={2}
-            value={props.selectedPin.description}
-            onChange={(e) => props.onUpdatePin({ description: e.target.value })}
-            placeholder="Descripción pública..."
-            className="surface-recessed w-full rounded px-2.5 py-1 text-xs text-[var(--ui-text)]"
-          />
-          <label className="flex items-center gap-2 text-[11px] text-[var(--ui-text-secondary)]">
-            <input
-              type="checkbox"
-              checked={props.selectedPin.isPublic}
-              onChange={(e) => props.onUpdatePin({ isPublic: e.target.checked })}
-            />
-            Visible en Segunda Pantalla
-          </label>
-        </div>
-      )}
-
-      {props.selectedTerritory && (
-        <div className="surface-recessed space-y-2.5 rounded p-3 text-xs">
-          <div className="flex items-center justify-between">
-            <span className="font-mono-tech text-[10px] text-[var(--ui-accent)] uppercase">
-              Territorio seleccionado
-            </span>
-            <button
-              type="button"
-              onClick={props.onDeleteTerritory}
-              className="text-[var(--ui-text-muted)] hover:text-[var(--ui-danger)]"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </button>
-          </div>
-          <input
-            type="text"
-            value={props.selectedTerritory.name}
-            onChange={(e) => props.onUpdateTerritory({ name: e.target.value })}
-            className="surface-recessed w-full rounded px-2.5 py-1.5 text-xs text-[var(--ui-text)]"
-          />
-          <label className="flex items-center gap-2 text-[11px] text-[var(--ui-text)]">
-            <input
-              type="checkbox"
-              checked={props.selectedTerritory.disputed}
-              onChange={(e) => props.onUpdateTerritory({ disputed: e.target.checked })}
-            />
-            Territorio en disputa / frontera difusa
-          </label>
-          <textarea
-            rows={2}
-            value={props.selectedTerritory.notes}
-            onChange={(e) => props.onUpdateTerritory({ notes: e.target.value })}
-            placeholder="Notas territoriales..."
-            className="surface-recessed w-full rounded px-2.5 py-1 text-xs text-[var(--ui-text)]"
-          />
-        </div>
-      )}
-    </div>
+    </>
   );
 }

@@ -1,4 +1,4 @@
-import { Link2, Lock, MonitorPlay, Newspaper, Save, Shield, Trash2 } from 'lucide-react';
+import { Link2, Lock, MonitorPlay, Newspaper, Plus, Save, Shield, Trash2 } from 'lucide-react';
 import type {
   NpcDisposition,
   NpcStatus,
@@ -41,6 +41,7 @@ interface NpcDetailFormProps {
   readonly onDelete: () => void;
   readonly onProjectPublic: () => void;
   readonly onSendToPress: () => void;
+  readonly onQuickRegisterFaction?: () => void;
 }
 
 export function toNpcDraft(npc: WorldNpcEntity, factions: readonly WorldFaction[]): NpcDraft {
@@ -100,6 +101,7 @@ export function NpcDetailForm({
   onDelete,
   onProjectPublic,
   onSendToPress,
+  onQuickRegisterFaction,
 }: NpcDetailFormProps) {
   const derivedKingdomNames = resolveKingdomNamesForFactionIds(
     draft.factionIds,
@@ -189,7 +191,7 @@ export function NpcDetailForm({
           </div>
         </div>
 
-        {/* Mandatory Faction assignment (>=1) derived from registered Atlas Kingdoms */}
+        {/* Mandatory Faction assignment (>=1) — inline creation available so Atlas is optional */}
         <div className="mt-4 rounded border border-[var(--ui-border-strong)] bg-[var(--ui-surface)] p-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--ui-text)]">
@@ -200,12 +202,24 @@ export function NpcDetailForm({
                 'Associated factions (at least 1 required) *',
               )}
             </span>
-            <span className="font-mono-tech text-[11px] text-[var(--ui-text-secondary)]">
-              {pickLocale(locale, 'Reinos derivados:', 'Derived kingdoms:')}{' '}
-              <strong className="text-[var(--ui-accent)]">
-                {derivedKingdomNames.join(', ') || draft.kingdom || 'Sin asignar'}
-              </strong>
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-mono-tech text-[11px] text-[var(--ui-text-secondary)]">
+                {pickLocale(locale, 'Reinos derivados:', 'Derived kingdoms:')}{' '}
+                <strong className="text-[var(--ui-accent)]">
+                  {derivedKingdomNames.join(', ') || draft.kingdom || 'Sin asignar'}
+                </strong>
+              </span>
+              {onQuickRegisterFaction && (
+                <button
+                  type="button"
+                  onClick={onQuickRegisterFaction}
+                  className="btn-slate inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] text-[var(--ui-accent)]"
+                >
+                  <Plus className="h-3 w-3" />
+                  {pickLocale(locale, 'Nueva Facción / Reino', 'New Faction / Kingdom')}
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="mt-2.5 flex flex-wrap gap-1.5">
@@ -231,8 +245,8 @@ export function NpcDetailForm({
             <p className="mt-2 text-[11px] text-[var(--ui-warning)]">
               {pickLocale(
                 locale,
-                'Selecciona al menos una facción registrada (puedes crear nuevas en Atlas y Mapa del Mundo).',
-                'Select at least one registered faction (create new ones in World Atlas & Map).',
+                'Selecciona al menos una facción o crea una aquí mismo (el Atlas es opcional).',
+                'Select at least one faction or create one right here (Atlas is optional).',
               )}
             </p>
           )}

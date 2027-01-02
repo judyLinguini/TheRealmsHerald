@@ -7,14 +7,21 @@ import type {
   TimelineOpinionImpact,
   TimelinePinScope,
 } from '@core/world/timelineEngine';
+import { getAllAtlasPins } from '@core/world/worldAtlas';
 
 interface TimelinePinFormProps {
   readonly campaign: Campaign;
   readonly activeEraId: string;
   readonly onCreatePin: (pin: TimelineEventPin) => Promise<void>;
+  readonly onQuickRegisterEntity?: () => void;
 }
 
-export function TimelinePinForm({ campaign, activeEraId, onCreatePin }: TimelinePinFormProps) {
+export function TimelinePinForm({
+  campaign,
+  activeEraId,
+  onCreatePin,
+  onQuickRegisterEntity,
+}: TimelinePinFormProps) {
   const [title, setTitle] = useState('');
   const [dateIso, setDateIso] = useState(campaign.currentDateIso);
   const [scope, setScope] = useState<TimelinePinScope>('event');
@@ -33,6 +40,7 @@ export function TimelinePinForm({ campaign, activeEraId, onCreatePin }: Timeline
   const [reputationDelta, setReputationDelta] = useState(10);
   const [notorietyDelta, setNotorietyDelta] = useState(5);
 
+  const allPins = getAllAtlasPins(campaign.worldAtlas);
   const opinionTargets = [
     ...campaign.worldAtlas.kingdoms.map((k) => ({
       key: `kingdom:${k.id}`,
@@ -152,7 +160,7 @@ export function TimelinePinForm({ campaign, activeEraId, onCreatePin }: Timeline
           className="surface-recessed rounded px-2.5 py-1.5 text-xs text-[var(--ui-text)]"
         >
           <option value="">Lugar en el Mapa (opcional)</option>
-          {campaign.worldAtlas.map.pins.map((p) => (
+          {allPins.map((p) => (
             <option key={p.id} value={p.id}>
               {p.label}
             </option>
@@ -214,17 +222,29 @@ export function TimelinePinForm({ campaign, activeEraId, onCreatePin }: Timeline
 
       {applyOpinion && (
         <div className="surface-recessed grid grid-cols-1 gap-2 rounded border border-[var(--ui-accent)]/40 p-3 text-xs sm:grid-cols-3">
-          <select
-            value={opinionTargetKey}
-            onChange={(e) => setOpinionTargetKey(e.target.value)}
-            className="rounded border border-[var(--ui-border-strong)] bg-[var(--ui-surface)] px-2 py-1 text-[var(--ui-text)]"
-          >
-            {opinionTargets.map((t) => (
-              <option key={t.key} value={t.key}>
-                {t.type === 'kingdom' ? 'Reino' : 'Facción'}: {t.name}
-              </option>
-            ))}
-          </select>
+          <div className="flex gap-1.5">
+            <select
+              value={opinionTargetKey}
+              onChange={(e) => setOpinionTargetKey(e.target.value)}
+              className="flex-1 rounded border border-[var(--ui-border-strong)] bg-[var(--ui-surface)] px-2 py-1 text-[var(--ui-text)]"
+            >
+              {opinionTargets.map((t) => (
+                <option key={t.key} value={t.key}>
+                  {t.type === 'kingdom' ? 'Reino' : 'Facción'}: {t.name}
+                </option>
+              ))}
+            </select>
+            {onQuickRegisterEntity && (
+              <button
+                type="button"
+                onClick={onQuickRegisterEntity}
+                title="Registrar reino o facción sin abrir el Atlas"
+                className="btn-slate rounded px-2 py-1 text-[11px]"
+              >
+                +
+              </button>
+            )}
+          </div>
           <label className="flex items-center gap-2">
             <span>Reputación:</span>
             <input

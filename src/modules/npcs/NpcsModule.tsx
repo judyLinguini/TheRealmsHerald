@@ -12,6 +12,10 @@ import { eventBus } from '@core/events/EventBus';
 import { pickLocale, type SupportedLocale } from '@core/i18n/translations';
 import { broadcastPlayerProjection } from '@shared/screen/PlayerProjectionBridge';
 import { ConfirmDialog } from '@shared/ui/ConfirmDialog';
+import {
+  QuickRegisterWorldEntityModal,
+  type QuickEntityCreatedPayload,
+} from '@shared/ui/QuickRegisterWorldEntityModal';
 import { useToast } from '@shared/ui/ToastProvider';
 import { ToolWorkspaceLayout } from '@shared/ui/ToolWorkspaceLayout';
 import { NpcDetailForm, createBlankNpcDraft, toNpcDraft, type NpcDraft } from './NpcDetailForm';
@@ -72,6 +76,7 @@ export default function NpcsModule({
       : createBlankNpcDraft(atlasFactions[0]?.id);
   });
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [quickEntityOpen, setQuickEntityOpen] = useState(false);
 
   const facets = useMemo(() => extractNpcFacets(npcs), [npcs]);
   const filteredNpcs = useMemo(
@@ -541,6 +546,7 @@ export default function NpcsModule({
               onDelete={() => setDeleteDialogOpen(true)}
               onProjectPublic={handleProjectPublic}
               onSendToPress={() => void handleSendToPress()}
+              onQuickRegisterFaction={() => setQuickEntityOpen(true)}
             />
           </div>
         }
@@ -559,6 +565,43 @@ export default function NpcsModule({
         destructive
         onCancel={() => setDeleteDialogOpen(false)}
         onConfirm={() => void handleConfirmDelete()}
+      />
+
+      <QuickRegisterWorldEntityModal
+        open={quickEntityOpen}
+        defaultTab="faction"
+        existingKingdoms={atlasKingdoms}
+        onClose={() => setQuickEntityOpen(false)}
+        onCreated={async (payload: QuickEntityCreatedPayload) => {
+          const nextKingdoms = payload.kingdom
+            ? [...atlasKingdoms, payload.kingdom]
+            : atlasKingdoms;
+          const nextFactions = payload.faction
+            ? [...atlasFactions, payload.faction]
+            : atlasFactions;
+          await onSaveCampaign(
+            {
+              ...campaign,
+              worldAtlas: {
+                ...campaign.worldAtlas,
+                kingdoms: nextKingdoms,
+                factions: nextFactions,
+              },
+            },
+            'npcs',
+          );
+          if (payload.faction) {
+            const createdFaction = payload.faction;
+            setDraft((prev) => ({
+              ...prev,
+              factionIds: prev.factionIds.includes(createdFaction.id)
+                ? prev.factionIds
+                : [...prev.factionIds, createdFaction.id],
+              faction: createdFaction.name,
+            }));
+          }
+          notify('Reino/facción registrado y listo para vincular sin abrir el Atlas.', 'success');
+        }}
       />
     </>
   );
