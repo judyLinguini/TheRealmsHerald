@@ -19,13 +19,19 @@ export function validateImageFile(file: File): void {
   }
 }
 
-export async function readAndCompressImageFile(file: File): Promise<string> {
+export async function readAndCompressImageFile(
+  file: File,
+  maxDimensionPx: number = MAX_DIMENSION_PX,
+  quality: number = 0.85,
+): Promise<string> {
   validateImageFile(file);
   const rawDataUrl = await readFileAsDataUrl(file);
   if (typeof document === 'undefined' || typeof Image === 'undefined') {
     return rawDataUrl;
   }
-  return compressDataUrl(rawDataUrl);
+  const safeMaxDim = Math.max(320, Math.min(3000, Math.round(maxDimensionPx)));
+  const safeQuality = Math.max(0.5, Math.min(0.95, quality));
+  return compressDataUrl(rawDataUrl, safeMaxDim, safeQuality);
 }
 
 function readFileAsDataUrl(file: File): Promise<string> {
@@ -43,11 +49,15 @@ function readFileAsDataUrl(file: File): Promise<string> {
   });
 }
 
-function compressDataUrl(rawDataUrl: string): Promise<string> {
+function compressDataUrl(
+  rawDataUrl: string,
+  maxDimensionPx: number,
+  quality: number,
+): Promise<string> {
   return new Promise((resolve) => {
     const img = new Image();
     img.onload = () => {
-      const scale = Math.min(1, MAX_DIMENSION_PX / Math.max(img.width, img.height));
+      const scale = Math.min(1, maxDimensionPx / Math.max(img.width, img.height));
       const targetWidth = Math.max(1, Math.round(img.width * scale));
       const targetHeight = Math.max(1, Math.round(img.height * scale));
       const canvas = document.createElement('canvas');
@@ -59,8 +69,10 @@ function compressDataUrl(rawDataUrl: string): Promise<string> {
         return;
       }
       ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
-      const compressed = canvas.toDataURL('image/webp', 0.85);
-      resolve(compressed.startsWith('data:image/webp') ? compressed : canvas.toDataURL('image/jpeg', 0.85));
+      const compressed = canvas.toDataURL('image/webp', quality);
+      resolve(
+        compressed.startsWith('data:image/webp') ? compressed : canvas.toDataURL('image/jpeg', quality),
+      );
     };
     img.onerror = () => resolve(rawDataUrl);
     img.src = rawDataUrl;
