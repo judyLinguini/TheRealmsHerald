@@ -137,19 +137,33 @@ export function Navbar({
                             setOpenMenu(null);
                             onNavigate(tool.id);
                           }}
-                          className={`flex w-full items-start justify-between gap-2 rounded px-2.5 py-2 text-left transition-colors duration-250 ease-out ${
+                          className={`group flex w-full items-start justify-between gap-2 rounded border px-2.5 py-2 text-left transition-all duration-200 ease-out focus-visible:outline-none ${
                             isCurrent
-                              ? 'bg-[var(--ui-accent)]/15 text-[var(--ui-accent-hover)]'
+                              ? 'border-[var(--ui-accent)]/75 bg-[var(--ui-accent)]/22 text-[var(--ui-accent-hover)] shadow-[inset_3px_0_0_var(--ui-accent)]'
                               : isActive
-                                ? 'text-[var(--ui-text)] hover:bg-[var(--ui-surface-elevated)]'
-                                : 'cursor-not-allowed text-[var(--ui-text-muted)] opacity-60'
+                                ? 'border-transparent text-[var(--ui-text)] hover:border-[var(--ui-accent)]/65 hover:bg-[var(--ui-accent)]/16 hover:shadow-[inset_3px_0_0_var(--ui-accent)] focus-visible:border-[var(--ui-accent)]/65 focus-visible:bg-[var(--ui-accent)]/16'
+                                : 'cursor-not-allowed border-transparent text-[var(--ui-text-muted)] opacity-55'
                           }`}
                         >
                           <div className="min-w-0">
-                            <div className="text-xs font-semibold">
+                            <div
+                              className={`text-xs font-semibold transition-colors duration-200 ${
+                                isCurrent
+                                  ? 'text-[var(--ui-accent-hover)]'
+                                  : isActive
+                                    ? 'text-[var(--ui-text)] group-hover:text-[var(--ui-accent-hover)]'
+                                    : 'text-[var(--ui-text-muted)]'
+                              }`}
+                            >
                               {translate(locale, tool.titleKey)}
                             </div>
-                            <div className="mt-0.5 line-clamp-1 text-[11px] text-[var(--ui-text-secondary)]">
+                            <div
+                              className={`mt-0.5 line-clamp-1 text-[11px] transition-colors duration-200 ${
+                                isActive
+                                  ? 'text-[var(--ui-text-secondary)] group-hover:text-[var(--ui-text)]'
+                                  : 'text-[var(--ui-text-muted)]'
+                              }`}
+                            >
                               {translate(locale, tool.descKey)}
                             </div>
                           </div>

@@ -41,20 +41,20 @@ export function OpinionActiveRecordPanel({
   return (
     <>
       <section className="surface-raised space-y-4 rounded-md p-5">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
+        <div className="flex min-h-[68px] items-start justify-between gap-3">
+          <div className="min-w-0 flex-1">
             <span className="font-mono-tech text-[11px] text-[var(--ui-accent)] uppercase">
               {activeRecord.targetType === 'kingdom' ? 'Reino' : 'Facción'} · {activeTier.label}
             </span>
-            <h2 className="font-display text-xl font-bold text-[var(--ui-text)]">
+            <h2 className="font-display truncate text-xl font-bold text-[var(--ui-text)]">
               {activeRecord.targetName}
             </h2>
-            <p className="mt-1 text-xs text-[var(--ui-text-secondary)]">
+            <p className="mt-1 line-clamp-2 text-xs text-[var(--ui-text-secondary)]">
               {activeTier.guardAttitude}
             </p>
           </div>
           {activeRecord.reputation <= -40 && (
-            <span className="inline-flex items-center gap-1 rounded border border-[var(--ui-danger)]/60 bg-[var(--ui-danger)]/10 px-2.5 py-1 text-xs font-semibold text-[var(--ui-danger)]">
+            <span className="inline-flex shrink-0 items-center gap-1 rounded border border-[var(--ui-danger)]/60 bg-[var(--ui-danger)]/10 px-2.5 py-1 text-xs font-semibold text-[var(--ui-danger)]">
               <AlertTriangle className="h-3.5 w-3.5" />
               Umbral Crítico: Buscados
             </span>

@@ -15,12 +15,13 @@ Con las 6 herramientas iniciales de Oleada 1 operando en producción sobre Cloud
 - **Facciones (`WorldFaction`)** definidas como grupos con propósito específico y asociadas obligatoriamente al menos a **1 Reino** (`kingdomIds: min(1)`).
 - **PNJs (`WorldNpcEntity`)** en *Caras en la Multitud* obligados a vincularse al menos a **1 Facción** (`factionIds`), derivando automáticamente su(s) Reino(s) para mantener integridad referencial en toda la suite (manteniendo migración retrocompatible para campañas ya guardadas en IndexedDB).
 
-### 2. Mapa Interactivo Local-First, Disputas Automáticas y Jerarquía de Submapas (`src/modules/atlas/`, `src/core/world/polygonGeometry.ts`)
+### 2. Mapa Interactivo Local-First, Disputas Automáticas, Simbología Configurable y Jerarquía de Submapas (`src/modules/atlas/`, `src/core/world/polygonGeometry.ts`)
 - **Atlas 100% opcional:** El registro de Reinos y Facciones puede realizarse al vuelo desde *Caras en la Multitud*, *La Voz del Pueblo* o *Crónicas del Tiempo* mediante `QuickRegisterWorldEntityModal` (`src/shared/ui/`), sin obligar a abrir el Atlas.
-- Carga de mapas en formato JPG/PNG/WebP comprimidos localmente en IndexedDB (`ImageAssetService` + `validateSafeImageUrl`), con navegación escalada para mapas continentales (zoom `50%–400%`, arrastre fluido *pan*, rueda del mouse y compensación de escala de pines).
+- Carga de mapas en formato JPG/PNG/WebP comprimidos localmente en IndexedDB (`ImageAssetService` + `validateSafeImageUrl`), con navegación escalada para mapas continentales (zoom `50%–400%`, arrastre fluido *pan*, rueda del mouse) y compensación inversa de zoom (`1 / zoom`) combinada con preferencias de usuario (`MapDisplaySettingsSchema`: escala de pines, escala de textos, opacidad de textos/fondos y opacidad de territorios) para lectura cómoda a cualquier nivel de acercamiento.
+- **Simbología personalizable (`MapSymbolIconKeySchema` y `symbolOverrides`):** 10 tipos de puntos (capital, ciudad, villa, templo, fortaleza, ruina, puerto, hito, campamento, secreto DM) y catálogo de 20 íconos SVG vectoriales configurables globalmente por categoría o individualmente por pin.
 - **Territorios en Disputa Automáticos (`polygonGeometry.ts`):** triangulación por *ear-clipping* + recorte de Sutherland-Hodgman en TypeScript puro para detectar e iluminar automáticamente la región de intersección cuando se superponen polígonos de dominios pertenecientes a reinos distintos.
 - **Áreas en Conflicto:** bandera manual `inConflict` separada visualmente (trama carmesí) para frentes de guerra o escaramuzas activas.
-- **Navegación multi-mapa (`WorldMapLayer`):** cada área territorial puede vincularse a un submapa hijo (`linkedMapId`) con *breadcrumbs* jerárquicos (`Continente › Reino › Región › Ciudad › Mazmorra`).
+- **Navegación multi-mapa en áreas y pines (`WorldMapLayer`):** tanto áreas territoriales como pines concretos (ej. ciudades, templos, fortalezas) pueden vincularse a un submapa hijo (`linkedMapId`) con *breadcrumbs* jerárquicos (`Continente › Reino › Región › Ciudad › Mazmorra`).
 - Proyección a Segunda Pantalla filtrada mediante `buildPublicMapSummary()` (CWE-200: excluye `gmNotes`, pines marcados como `secret` y entidades con `isPublic === false`).
 
 ### 3. Motor de Calendario (Gregoriano / Harptos / Custom), Sesiones y Línea Temporal (`src/core/world/timelineEngine.ts`)

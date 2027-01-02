@@ -34,14 +34,55 @@ export const WorldFactionSchema = z.object({
 export type WorldFaction = z.infer<typeof WorldFactionSchema>;
 
 export const MapPinKindSchema = z.enum([
+  'capital',
   'city',
+  'town',
+  'temple',
   'fortress',
   'ruin',
+  'port',
   'landmark',
   'camp',
   'secret',
 ]);
 export type MapPinKind = z.infer<typeof MapPinKindSchema>;
+
+export const MapSymbolIconKeySchema = z.enum([
+  'crown',
+  'landmark',
+  'building',
+  'home',
+  'church',
+  'castle',
+  'shield',
+  'swords',
+  'compass',
+  'skull',
+  'anchor',
+  'mountain',
+  'trees',
+  'flame',
+  'sparkles',
+  'flag',
+  'tent',
+  'eye_off',
+  'star',
+  'gem',
+]);
+export type MapSymbolIconKey = z.infer<typeof MapSymbolIconKeySchema>;
+
+export const DEFAULT_PIN_SYMBOLS: Record<MapPinKind, MapSymbolIconKey> = {
+  capital: 'crown',
+  city: 'landmark',
+  town: 'home',
+  temple: 'church',
+  fortress: 'castle',
+  ruin: 'compass',
+  port: 'anchor',
+  landmark: 'flag',
+  camp: 'tent',
+  secret: 'eye_off',
+};
 
 export const MapPointSchema = z.object({
   x: z.number().min(0).max(100),
@@ -55,17 +96,42 @@ export const MapPinSchema = z.object({
   x: z.number().min(0).max(100),
   y: z.number().min(0).max(100),
   kind: MapPinKindSchema.default('landmark'),
+  customIcon: z.union([MapSymbolIconKeySchema, z.literal('')]).default(''),
   kingdomId: z.string().max(128).default(''),
   domainName: z.string().max(120).default(''),
   description: z.string().max(1000).default(''),
   gmNotes: z.string().max(2000).default(''),
   isPublic: z.boolean().default(true),
   linkedEventId: z.string().max(128).default(''),
+  linkedMapId: z.string().max(128).default(''),
 });
 export type MapPin = z.infer<typeof MapPinSchema>;
 
 export const MapScaleSchema = z.enum(['continent', 'kingdom', 'region', 'city', 'dungeon']);
 export type MapScale = z.infer<typeof MapScaleSchema>;
+
+export const MapDisplaySettingsSchema = z.object({
+  pinScale: z.number().min(0.5).max(2.0).default(1.0),
+  labelScale: z.number().min(0.6).max(1.8).default(1.0),
+  labelOpacity: z.number().min(0.2).max(1.0).default(0.95),
+  labelBgOpacity: z.number().min(0).max(1.0).default(0.84),
+  territoryOpacity: z.number().min(0.05).max(0.65).default(0.22),
+  showPinLabels: z.boolean().default(true),
+  showTerritoryLabels: z.boolean().default(true),
+});
+export type MapDisplaySettings = z.infer<typeof MapDisplaySettingsSchema>;
+
+export function createDefaultMapDisplaySettings(): MapDisplaySettings {
+  return {
+    pinScale: 1.0,
+    labelScale: 1.0,
+    labelOpacity: 0.95,
+    labelBgOpacity: 0.84,
+    territoryOpacity: 0.22,
+    showPinLabels: true,
+    showTerritoryLabels: true,
+  };
+}
 
 export const MapTerritorySchema = z.object({
   id: z.string().min(1).max(128),
@@ -109,6 +175,8 @@ export const WorldAtlasStateSchema = z.object({
   }),
   maps: z.array(WorldMapLayerSchema).max(50).default([]),
   activeMapId: z.string().max(128).default('map-root'),
+  displaySettings: MapDisplaySettingsSchema.default(() => createDefaultMapDisplaySettings()),
+  symbolOverrides: z.record(z.string(), MapSymbolIconKeySchema).default({}),
 });
 export type WorldAtlasState = z.infer<typeof WorldAtlasStateSchema>;
 
@@ -211,25 +279,29 @@ export function createStarterWorldAtlas(nowIso: string = new Date().toISOString(
         x: 34,
         y: 50,
         kind: 'city',
+        customIcon: '',
         kingdomId: 'kingdom-valoria',
         domainName: 'Marca de Vado Verde',
         description: 'Cruce estratégico de caravanas y sede de la Guardia del Puente.',
         gmNotes: 'Bajo la posada vieja existe un túnel de contrabandistas.',
         isPublic: true,
         linkedEventId: '',
+        linkedMapId: 'map-marca-vado',
       },
       {
         id: 'pin-puerto-niebla',
         label: 'Puerto Niebla',
         x: 74,
         y: 62,
-        kind: 'city',
+        kind: 'port',
+        customIcon: '',
         kingdomId: 'kingdom-bruma',
         domainName: 'Puerto Niebla',
         description: 'Puerto franco envuelto en neblina constante.',
         gmNotes: 'Centro de operaciones de Vesper "Doble Moneda".',
         isPublic: true,
         linkedEventId: '',
+        linkedMapId: '',
       },
     ],
     territories: [
@@ -304,12 +376,14 @@ export function createStarterWorldAtlas(nowIso: string = new Date().toISOString(
         x: 42,
         y: 48,
         kind: 'fortress',
+        customIcon: '',
         kingdomId: 'kingdom-valoria',
         domainName: 'Marca de Vado Verde',
         description: 'Cuartel de la Guardia de Vado Verde y puesto aduanero.',
         gmNotes: 'Turnos de relevo vulnerables a medianoche.',
         isPublic: true,
         linkedEventId: '',
+        linkedMapId: '',
       },
       {
         id: 'pin-torre-norte',
@@ -317,12 +391,14 @@ export function createStarterWorldAtlas(nowIso: string = new Date().toISOString(
         x: 68,
         y: 26,
         kind: 'ruin',
+        customIcon: '',
         kingdomId: 'kingdom-valoria',
         domainName: 'Marca de Vado Verde',
         description: 'Antigua atalaya donde se reportan destellos esmeralda.',
         gmNotes: 'Sello arcano resquebrajado bajo el sótano.',
         isPublic: true,
         linkedEventId: '',
+        linkedMapId: '',
       },
     ],
     territories: [],
@@ -339,6 +415,8 @@ export function createStarterWorldAtlas(nowIso: string = new Date().toISOString(
     },
     maps: [rootMap, vadoRegionMap],
     activeMapId: rootMap.id,
+    displaySettings: createDefaultMapDisplaySettings(),
+    symbolOverrides: {},
   };
 }
 
@@ -426,6 +504,50 @@ export function createChildMapForTerritory(
     pins: [],
     territories: [],
   };
+}
+
+const PIN_DEFAULT_CHILD_SCALE: Record<MapPinKind, MapScale> = {
+  capital: 'city',
+  city: 'city',
+  town: 'city',
+  port: 'city',
+  temple: 'dungeon',
+  fortress: 'dungeon',
+  ruin: 'dungeon',
+  landmark: 'region',
+  camp: 'region',
+  secret: 'dungeon',
+};
+
+export function createChildMapForPin(parentMap: WorldMapLayer, pin: MapPin): WorldMapLayer {
+  return {
+    id: `map-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    parentMapId: parentMap.id,
+    parentTerritoryId: pin.id,
+    scale: PIN_DEFAULT_CHILD_SCALE[pin.kind],
+    title: pin.label,
+    imageUrl: '',
+    pins: [],
+    territories: [],
+  };
+}
+
+export function resolveAtlasDisplaySettings(atlas: WorldAtlasState): MapDisplaySettings {
+  return atlas.displaySettings ?? createDefaultMapDisplaySettings();
+}
+
+export function resolvePinSymbolIcon(
+  pin: Pick<MapPin, 'kind' | 'customIcon'>,
+  overrides?: Readonly<Record<string, MapSymbolIconKey>>,
+): MapSymbolIconKey {
+  if (pin.customIcon) {
+    return pin.customIcon;
+  }
+  const fromOverride = overrides?.[pin.kind];
+  if (fromOverride) {
+    return fromOverride;
+  }
+  return DEFAULT_PIN_SYMBOLS[pin.kind];
 }
 
 export function updateAtlasMapLayer(
@@ -517,11 +639,13 @@ export function buildPublicMapSummary(map: WorldMapState): {
         x: pin.x,
         y: pin.y,
         kind: pin.kind,
+        customIcon: pin.customIcon,
         kingdomId: pin.kingdomId,
         domainName: pin.domainName,
         description: pin.description,
         isPublic: pin.isPublic,
         linkedEventId: pin.linkedEventId,
+        linkedMapId: pin.linkedMapId,
       })),
     publicTerritories: map.territories.filter((terr) => terr.isPublic),
   };

@@ -41,11 +41,14 @@ import {
   WorldFactionSchema,
   buildPublicMapSummary,
   computePolygonCentroid,
+  createChildMapForPin,
   createChildMapForTerritory,
   createStarterWorldAtlas,
   getMapBreadcrumbTrail,
   getNormalizedAtlasMaps,
+  resolveAtlasDisplaySettings,
   resolveKingdomNamesForFactionIds,
+  resolvePinSymbolIcon,
   updateAtlasMapLayer,
   validateFactionKingdomAssignment,
 } from '@core/world/worldAtlas';
@@ -86,12 +89,14 @@ describe('World Atlas Hierarchy & Interactive Map Security', () => {
       x: 15,
       y: 25,
       kind: 'secret',
+      customIcon: '',
       kingdomId: 'kingdom-valoria',
       domainName: '',
       description: 'Solo DM',
       gmNotes: 'Emboscada preparada',
       isPublic: false,
       linkedEventId: '',
+      linkedMapId: '',
     });
 
     const pub = buildPublicMapSummary(atlas.map);
@@ -392,6 +397,24 @@ describe('Automatic Disputed Territory Overlaps & Multi-Map Hierarchy', () => {
     const updatedAtlas = updateAtlasMapLayer(atlas, child);
     const childTrail = getMapBreadcrumbTrail(updatedAtlas.maps, child.id);
     expect(childTrail.map((m) => m.id)).toEqual(['map-root', child.id]);
+
+    // Pin-linked submaps & customizable symbology
+    const portPin = parent.pins.find((p) => p.id === 'pin-puerto-niebla')!;
+    const cityMap = createChildMapForPin(parent, portPin);
+    expect(cityMap.parentMapId).toBe('map-root');
+    expect(cityMap.scale).toBe('city');
+
+    expect(resolvePinSymbolIcon({ kind: 'capital', customIcon: '' })).toBe('crown');
+    expect(
+      resolvePinSymbolIcon({ kind: 'capital', customIcon: '' }, { capital: 'star' }),
+    ).toBe('star');
+    expect(
+      resolvePinSymbolIcon({ kind: 'capital', customIcon: 'gem' }, { capital: 'star' }),
+    ).toBe('gem');
+
+    const display = resolveAtlasDisplaySettings(atlas);
+    expect(display.pinScale).toBe(1);
+    expect(display.labelOpacity).toBeGreaterThan(0.5);
   });
 });
 

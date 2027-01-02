@@ -28,9 +28,9 @@ export interface NolanDiagramProps {
   readonly onSelectPoint?: (id: string) => void;
 }
 
-const CX = 240;
-const CY = 165;
-const HALF_SPAN = 122;
+const CX = 290;
+const CY = 170;
+const HALF_SPAN = 112;
 
 function clampUnit(value: number): number {
   return Math.max(0, Math.min(1, value));
@@ -91,26 +91,33 @@ export function NolanDiagram({
 
   return (
     <section className="surface-raised rounded-md p-4">
-      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--ui-border)] pb-2.5">
-        <div>
-          <h3 className="font-display text-sm font-bold text-[var(--ui-text)]">{title}</h3>
-          {subtitle && <p className="text-[11px] text-[var(--ui-text-secondary)]">{subtitle}</p>}
+      <div className="mb-3 flex items-center justify-between gap-4 border-b border-[var(--ui-border)] pb-2.5">
+        <div className="min-w-0 flex-1">
+          <h3 className="font-display truncate text-sm font-bold text-[var(--ui-text)]">{title}</h3>
+          {subtitle && (
+            <p className="truncate text-[11px] text-[var(--ui-text-secondary)]">{subtitle}</p>
+          )}
         </div>
-        {selectedPoint && (
-          <div className="font-mono-tech text-[11px] text-[var(--ui-accent)]">
-            {selectedPoint.label}:{' '}
-            {selectedPoint.x >= 0 ? `+${selectedPoint.x}` : selectedPoint.x} / {selectedPoint.y}
-          </div>
-        )}
+        <div className="flex h-7 shrink-0 items-center">
+          {selectedPoint && (
+            <span
+              title={`${selectedPoint.label}: ${selectedPoint.x >= 0 ? `+${selectedPoint.x}` : selectedPoint.x} / ${selectedPoint.y}`}
+              className="font-mono-tech max-w-[240px] truncate rounded border border-[var(--ui-accent)]/40 bg-[var(--ui-accent)]/10 px-2.5 py-1 text-[11px] text-[var(--ui-accent)]"
+            >
+              {selectedPoint.label}:{' '}
+              {selectedPoint.x >= 0 ? `+${selectedPoint.x}` : selectedPoint.x} / {selectedPoint.y}
+            </span>
+          )}
+        </div>
       </div>
 
       <div className="grid grid-cols-1 items-center gap-4 lg:grid-cols-12">
         <div className="lg:col-span-8">
           <svg
-            viewBox="0 0 480 330"
+            viewBox="0 0 580 340"
             role="img"
             aria-label={title}
-            className="mx-auto w-full max-w-[480px] select-none"
+            className="mx-auto w-full max-w-[580px] select-none"
           >
             {/* Outer diamond quadrants with subtle semantic fills */}
             <polygon

@@ -16,10 +16,17 @@ import {
   type MapPin,
   type MapPinKind,
   type MapPoint,
+  type MapSymbolIconKey,
   type MapTerritory,
   type WorldAtlasState,
   type WorldMapLayer,
 } from '@core/world/worldAtlas';
+import {
+  ALL_MAP_PIN_KINDS,
+  ALL_MAP_SYMBOL_KEYS,
+  ATLAS_SYMBOL_LABELS,
+  MAP_PIN_KIND_LABELS,
+} from './atlasSymbolRegistry';
 import type { MapInteractionMode } from './InteractiveWorldMap';
 
 interface AtlasSidebarContentProps {
@@ -43,6 +50,7 @@ interface AtlasSidebarContentProps {
   readonly onCancelTerritory: () => void;
   readonly onUpdatePin: (patch: Partial<MapPin>) => void;
   readonly onDeletePin: () => void;
+  readonly onCreateChildMapForPin: (pin: MapPin) => void;
   readonly onUpdateTerritory: (patch: Partial<MapTerritory>) => void;
   readonly onDeleteTerritory: () => void;
   readonly onCreateChildMap: (territory: MapTerritory) => void;
@@ -68,6 +76,8 @@ export function AtlasSidebarContent(props: AtlasSidebarContentProps) {
       </div>
     );
   }
+
+  const availableSubmaps = props.allMaps.filter((m) => m.id !== props.activeMap.id);
 
   return (
     <div className="space-y-4">
@@ -127,8 +137,11 @@ export function AtlasSidebarContent(props: AtlasSidebarContentProps) {
         <PinInspectorCard
           pin={props.selectedPin}
           kingdoms={props.atlas.kingdoms}
+          availableSubmaps={availableSubmaps}
           onUpdate={props.onUpdatePin}
           onDelete={props.onDeletePin}
+          onCreateChildMap={() => props.onCreateChildMapForPin(props.selectedPin!)}
+          onOpenLinkedMap={props.onNavigateMap}
         />
       )}
 
@@ -136,7 +149,7 @@ export function AtlasSidebarContent(props: AtlasSidebarContentProps) {
         <TerritoryInspectorCard
           territory={props.selectedTerritory}
           kingdoms={props.atlas.kingdoms}
-          availableSubmaps={props.allMaps.filter((m) => m.id !== props.activeMap.id)}
+          availableSubmaps={availableSubmaps}
           onUpdate={props.onUpdateTerritory}
           onDelete={props.onDeleteTerritory}
           onCreateChildMap={() => props.onCreateChildMap(props.selectedTerritory!)}
@@ -240,16 +253,82 @@ function DrawTerritoryCard(props: {
   );
 }
 
+function SubmapLinkBox({
+  linkedMapId,
+  createLabel,
+  availableSubmaps,
+  onCreateChildMap,
+  onOpenLinkedMap,
+  onChangeLinkedMap,
+}: {
+  readonly linkedMapId: string;
+  readonly createLabel: string;
+  readonly availableSubmaps: readonly WorldMapLayer[];
+  readonly onCreateChildMap: () => void;
+  readonly onOpenLinkedMap: (mapId: string) => void;
+  readonly onChangeLinkedMap: (mapId: string) => void;
+}) {
+  return (
+    <div className="space-y-1.5 rounded border border-[var(--ui-border)] bg-[var(--ui-surface)] p-2">
+      <span className="inline-flex items-center gap-1 font-mono-tech text-[10px] text-[var(--ui-accent)] uppercase">
+        <Layers className="h-3 w-3" />
+        Navegación de Submapa
+      </span>
+      {linkedMapId ? (
+        <button
+          type="button"
+          onClick={() => onOpenLinkedMap(linkedMapId)}
+          className="btn-brass flex w-full items-center justify-center gap-1.5 rounded px-2.5 py-1.5 text-xs font-semibold"
+        >
+          Entrar al submapa
+          <ArrowRight className="h-3.5 w-3.5" />
+        </button>
+      ) : (
+        <button
+          type="button"
+          onClick={onCreateChildMap}
+          className="btn-slate flex w-full items-center justify-center gap-1.5 rounded px-2.5 py-1.5 text-xs"
+        >
+          <Layers className="h-3.5 w-3.5" />
+          {createLabel}
+        </button>
+      )}
+
+      {availableSubmaps.length > 0 && (
+        <select
+          aria-label="Vincular mapa existente"
+          value={linkedMapId}
+          onChange={(e) => onChangeLinkedMap(e.target.value)}
+          className="surface-recessed w-full rounded px-2 py-1 text-[11px] text-[var(--ui-text-secondary)]"
+        >
+          <option value="">Sin submapa vinculado</option>
+          {availableSubmaps.map((m) => (
+            <option key={m.id} value={m.id}>
+              Vincular: {m.title}
+            </option>
+          ))}
+        </select>
+      )}
+    </div>
+  );
+}
+
 function PinInspectorCard({
   pin,
   kingdoms,
+  availableSubmaps,
   onUpdate,
   onDelete,
+  onCreateChildMap,
+  onOpenLinkedMap,
 }: {
   readonly pin: MapPin;
   readonly kingdoms: WorldAtlasState['kingdoms'];
+  readonly availableSubmaps: readonly WorldMapLayer[];
   readonly onUpdate: (patch: Partial<MapPin>) => void;
   readonly onDelete: () => void;
+  readonly onCreateChildMap: () => void;
+  readonly onOpenLinkedMap: (mapId: string) => void;
 }) {
   return (
     <div className="surface-recessed space-y-2.5 rounded p-3 text-xs">
@@ -274,18 +353,19 @@ function PinInspectorCard({
       />
       <div className="grid grid-cols-2 gap-1.5">
         <select
+          aria-label="Tipo de punto"
           value={pin.kind}
           onChange={(e) => onUpdate({ kind: e.target.value as MapPinKind })}
           className="surface-recessed rounded px-2 py-1 text-xs text-[var(--ui-text)]"
         >
-          <option value="city">Ciudad</option>
-          <option value="fortress">Fortaleza</option>
-          <option value="ruin">Ruina</option>
-          <option value="landmark">Hito</option>
-          <option value="camp">Campamento</option>
-          <option value="secret">Secreto DM</option>
+          {ALL_MAP_PIN_KINDS.map((kind) => (
+            <option key={kind} value={kind}>
+              {MAP_PIN_KIND_LABELS[kind]}
+            </option>
+          ))}
         </select>
         <select
+          aria-label="Reino del punto"
           value={pin.kingdomId}
           onChange={(e) => onUpdate({ kingdomId: e.target.value })}
           className="surface-recessed rounded px-2 py-1 text-xs text-[var(--ui-text)]"
@@ -298,6 +378,32 @@ function PinInspectorCard({
           ))}
         </select>
       </div>
+
+      <select
+        aria-label="Símbolo individual del pin"
+        value={pin.customIcon}
+        onChange={(e) =>
+          onUpdate({ customIcon: e.target.value as MapSymbolIconKey | '' })
+        }
+        className="surface-recessed w-full rounded px-2 py-1 text-[11px] text-[var(--ui-text-secondary)]"
+      >
+        <option value="">Símbolo: usar el configurado para {MAP_PIN_KIND_LABELS[pin.kind]}</option>
+        {ALL_MAP_SYMBOL_KEYS.map((key) => (
+          <option key={key} value={key}>
+            Símbolo propio: {ATLAS_SYMBOL_LABELS[key]}
+          </option>
+        ))}
+      </select>
+
+      <SubmapLinkBox
+        linkedMapId={pin.linkedMapId}
+        createLabel="+ Crear submapa para este punto"
+        availableSubmaps={availableSubmaps}
+        onCreateChildMap={onCreateChildMap}
+        onOpenLinkedMap={onOpenLinkedMap}
+        onChangeLinkedMap={(linkedMapId) => onUpdate({ linkedMapId })}
+      />
+
       <input
         type="text"
         value={pin.domainName}
@@ -387,48 +493,14 @@ function TerritoryInspectorCard({
         Área en conflicto activo
       </label>
 
-      {/* Nested Submap Navigation */}
-      <div className="space-y-1.5 rounded border border-[var(--ui-border)] bg-[var(--ui-surface)] p-2">
-        <span className="inline-flex items-center gap-1 font-mono-tech text-[10px] text-[var(--ui-accent)] uppercase">
-          <Layers className="h-3 w-3" />
-          Navegación de Submapa
-        </span>
-        {territory.linkedMapId ? (
-          <button
-            type="button"
-            onClick={() => onOpenLinkedMap(territory.linkedMapId)}
-            className="btn-brass flex w-full items-center justify-center gap-1.5 rounded px-2.5 py-1.5 text-xs font-semibold"
-          >
-            Entrar al submapa
-            <ArrowRight className="h-3.5 w-3.5" />
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={onCreateChildMap}
-            className="btn-slate flex w-full items-center justify-center gap-1.5 rounded px-2.5 py-1.5 text-xs"
-          >
-            <Layers className="h-3.5 w-3.5" />
-            + Crear submapa para esta área
-          </button>
-        )}
-
-        {availableSubmaps.length > 0 && (
-          <select
-            aria-label="Vincular mapa existente"
-            value={territory.linkedMapId}
-            onChange={(e) => onUpdate({ linkedMapId: e.target.value })}
-            className="surface-recessed w-full rounded px-2 py-1 text-[11px] text-[var(--ui-text-secondary)]"
-          >
-            <option value="">Sin submapa vinculado</option>
-            {availableSubmaps.map((m) => (
-              <option key={m.id} value={m.id}>
-                Vincular: {m.title}
-              </option>
-            ))}
-          </select>
-        )}
-      </div>
+      <SubmapLinkBox
+        linkedMapId={territory.linkedMapId}
+        createLabel="+ Crear submapa para esta área"
+        availableSubmaps={availableSubmaps}
+        onCreateChildMap={onCreateChildMap}
+        onOpenLinkedMap={onOpenLinkedMap}
+        onChangeLinkedMap={(linkedMapId) => onUpdate({ linkedMapId })}
+      />
 
       <textarea
         rows={2}

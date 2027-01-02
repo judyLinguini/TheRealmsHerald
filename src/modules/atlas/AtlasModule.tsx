@@ -5,6 +5,7 @@ import {
   EyeOff,
   Maximize2,
   MonitorPlay,
+  SlidersHorizontal,
   Upload,
 } from 'lucide-react';
 import type { ActionLogEntry, Campaign } from '@core/campaign/schemas';
@@ -14,15 +15,19 @@ import { readAndCompressImageFile } from '@core/storage/ImageAssetService';
 import { computeOverlappingDisputedZones } from '@core/world/polygonGeometry';
 import {
   buildPublicMapSummary,
+  createChildMapForPin,
   createChildMapForTerritory,
   getActiveAtlasMap,
   getMapBreadcrumbTrail,
   getNormalizedAtlasMaps,
   isTerritoryMarkedConflict,
+  resolveAtlasDisplaySettings,
   updateAtlasMapLayer,
+  type MapDisplaySettings,
   type MapPin,
   type MapPoint,
   type MapScale,
+  type MapSymbolIconKey,
   type MapTerritory,
   type WorldAtlasState,
   type WorldFaction,
@@ -36,6 +41,7 @@ import { ToolWorkspaceLayout } from '@shared/ui/ToolWorkspaceLayout';
 import { AtlasSidebarContent } from './AtlasSidebarContent';
 import { InteractiveWorldMap, type MapInteractionMode } from './InteractiveWorldMap';
 import { FactionsPanel, KingdomsPanel } from './KingdomsFactionsPanels';
+import { MapDisplaySettingsModal } from './MapDisplaySettingsModal';
 
 export interface AtlasModuleProps {
   readonly campaign: Campaign;
@@ -64,6 +70,8 @@ export default function AtlasModule({ campaign, locale, onSaveCampaign }: AtlasM
 
   const allMaps = useMemo(() => getNormalizedAtlasMaps(atlas), [atlas]);
   const activeMap = useMemo(() => getActiveAtlasMap(atlas), [atlas]);
+  const displaySettings = useMemo(() => resolveAtlasDisplaySettings(atlas), [atlas]);
+  const symbolOverrides = atlas.symbolOverrides ?? {};
   const breadcrumbs = useMemo(
     () => getMapBreadcrumbTrail(allMaps, activeMap.id),
     [allMaps, activeMap.id],
@@ -78,6 +86,7 @@ export default function AtlasModule({ campaign, locale, onSaveCampaign }: AtlasM
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState<{ readonly x: number; readonly y: number }>({ x: 0, y: 0 });
   const [showSecretPins, setShowSecretPins] = useState(true);
+  const [displayModalOpen, setDisplayModalOpen] = useState(false);
   const [selectedPinId, setSelectedPinId] = useState<string | null>(activeMap.pins[0]?.id ?? null);
   const [selectedTerritoryId, setSelectedTerritoryId] = useState<string | null>(null);
 
@@ -126,6 +135,17 @@ export default function AtlasModule({ campaign, locale, onSaveCampaign }: AtlasM
     setPan({ x: 0, y: 0 });
   }
 
+  async function handleSaveDisplayAndSymbols(
+    nextDisplay: MapDisplaySettings,
+    nextSymbols: Record<string, MapSymbolIconKey>,
+  ): Promise<void> {
+    await saveAtlas(
+      { ...atlas, displaySettings: nextDisplay, symbolOverrides: nextSymbols },
+      'Ajustes de visualización y simbología del Atlas actualizados.',
+    );
+    notify('Visualización y simbología del mapa guardadas.', 'success');
+  }
+
   async function handleNavigateMap(targetMapId: string): Promise<void> {
     if (!allMaps.some((m) => m.id === targetMapId)) return;
     await saveAtlas(
@@ -159,6 +179,26 @@ export default function AtlasModule({ campaign, locale, onSaveCampaign }: AtlasM
     notify(`Submapa "${childLayer.title}" creado y abierto.`, 'success');
   }
 
+  async function handleCreateChildMapForPin(pin: MapPin): Promise<void> {
+    const childLayer = createChildMapForPin(activeMap, pin);
+    const updatedParent: WorldMapLayer = {
+      ...activeMap,
+      pins: activeMap.pins.map((p) =>
+        p.id === pin.id ? { ...p, linkedMapId: childLayer.id } : p,
+      ),
+    };
+    const withParent = updateAtlasMapLayer(atlas, updatedParent);
+    const withChild = updateAtlasMapLayer(withParent, childLayer);
+    await saveAtlas(
+      { ...withChild, activeMapId: childLayer.id },
+      `Submapa "${childLayer.title}" creado para el punto.`,
+    );
+    setSelectedPinId(null);
+    setSelectedTerritoryId(null);
+    resetViewport();
+    notify(`Submapa de "${childLayer.title}" creado y abierto.`, 'success');
+  }
+
   async function handleUploadMapImage(file: File | undefined): Promise<void> {
     if (!file) return;
     try {
@@ -185,12 +225,14 @@ export default function AtlasModule({ campaign, locale, onSaveCampaign }: AtlasM
         x: point.x,
         y: point.y,
         kind: 'landmark',
+        customIcon: '',
         kingdomId: atlas.kingdoms[0]?.id ?? '',
         domainName: '',
         description: '',
         gmNotes: '',
         isPublic: true,
         linkedEventId: '',
+        linkedMapId: '',
       };
       await saveActiveLayer(
         { ...activeMap, pins: [...activeMap.pins, newPin] },
@@ -328,156 +370,170 @@ export default function AtlasModule({ campaign, locale, onSaveCampaign }: AtlasM
   }
 
   return (
-    <ToolWorkspaceLayout
-      stageClassName="surface-workbench"
-      sidebarHeader={
-        <div className="space-y-3 px-5 py-3.5">
-          <div>
-            <span className="font-mono-tech text-[11px] tracking-wider text-[var(--ui-accent)] uppercase">
-              Mundo Vivo · Cartografía Opcional
-            </span>
-            <h1 className="font-display text-lg font-bold text-[var(--ui-text)]">
-              {pickLocale(locale, 'Atlas y Mapa del Mundo', 'World Atlas & Map')}
-            </h1>
-          </div>
+    <>
+      <ToolWorkspaceLayout
+        stageClassName="surface-workbench"
+        sidebarHeader={
+          <div className="space-y-3 px-5 py-3.5">
+            <div>
+              <span className="font-mono-tech text-[11px] tracking-wider text-[var(--ui-accent)] uppercase">
+                Mundo Vivo · Cartografía Opcional
+              </span>
+              <h1 className="font-display text-lg font-bold text-[var(--ui-text)]">
+                {pickLocale(locale, 'Atlas y Mapa del Mundo', 'World Atlas & Map')}
+              </h1>
+            </div>
 
-          <SegmentedTabs
-            ariaLabel="Secciones del Atlas"
-            value={activeTab}
-            onChange={setActiveTab}
-            options={[
-              { value: 'map', label: 'Mapa' },
-              { value: 'kingdoms', label: `Reinos (${atlas.kingdoms.length})` },
-              { value: 'factions', label: `Facciones (${atlas.factions.length})` },
-            ]}
-          />
-        </div>
-      }
-      sidebarBody={
-        <AtlasSidebarContent
-          activeTab={activeTab}
-          atlas={atlas}
-          activeMap={activeMap}
-          allMaps={allMaps}
-          disputedZones={disputedZones}
-          mapMode={mapMode}
-          draftPoints={draftPoints}
-          newTerritoryName={newTerritoryName}
-          newTerritoryKingdomId={newTerritoryKingdomId}
-          newTerritoryConflict={newTerritoryConflict}
-          selectedPin={selectedPin}
-          selectedTerritory={selectedTerritory}
-          onChangeMode={(next) => {
-            setMapMode(next);
-            if (next !== 'draw_territory') setDraftPoints([]);
-          }}
-          onTerritoryNameChange={setNewTerritoryName}
-          onTerritoryKingdomChange={setNewTerritoryKingdomId}
-          onTerritoryConflictChange={setNewTerritoryConflict}
-          onFinishTerritory={() => void handleFinishTerritory()}
-          onCancelTerritory={() => {
-            setDraftPoints([]);
-            setMapMode('inspect');
-          }}
-          onUpdatePin={(patch) => void updateSelectedPin(patch)}
-          onDeletePin={() => void deleteSelectedPin()}
-          onUpdateTerritory={(patch) => void updateSelectedTerritory(patch)}
-          onDeleteTerritory={() => void deleteSelectedTerritory()}
-          onCreateChildMap={(territory) => void handleCreateChildMap(territory)}
-          onNavigateMap={(mapId) => void handleNavigateMap(mapId)}
-        />
-      }
-      sidebarFooter={
-        <div className="grid grid-cols-2 gap-2 p-3.5">
-          <label className="btn-slate flex cursor-pointer items-center justify-center gap-1.5 rounded px-3 py-2 text-xs font-medium">
-            <Upload className="h-3.5 w-3.5" strokeWidth={1.75} />
-            Subir Mapa
-            <input
-              type="file"
-              accept="image/png,image/jpeg,image/webp"
-              className="hidden"
-              onChange={(e) => {
-                void handleUploadMapImage(e.target.files?.[0]);
-                e.target.value = '';
-              }}
+            <SegmentedTabs
+              ariaLabel="Secciones del Atlas"
+              value={activeTab}
+              onChange={setActiveTab}
+              options={[
+                { value: 'map', label: 'Mapa' },
+                { value: 'kingdoms', label: `Reinos (${atlas.kingdoms.length})` },
+                { value: 'factions', label: `Facciones (${atlas.factions.length})` },
+              ]}
             />
-          </label>
-          <button
-            type="button"
-            onClick={handleProjectPublicMap}
-            className="btn-brass inline-flex items-center justify-center gap-1.5 rounded px-3 py-2 text-xs font-semibold"
-          >
-            <MonitorPlay className="h-3.5 w-3.5" strokeWidth={1.75} />
-            Proyectar
-          </button>
-        </div>
-      }
-      stageToolbar={
-        activeTab === 'map' ? (
-          <AtlasMapToolbar
-            breadcrumbs={breadcrumbs}
+          </div>
+        }
+        sidebarBody={
+          <AtlasSidebarContent
+            activeTab={activeTab}
+            atlas={atlas}
             activeMap={activeMap}
-            zoom={zoom}
-            showSecretPins={showSecretPins}
-            onNavigateMap={(id) => void handleNavigateMap(id)}
-            onChangeScale={(scale) =>
-              void saveActiveLayer({ ...activeMap, scale }, `Escala cambiada a ${SCALE_LABELS[scale]}.`)
-            }
-            onToggleSecrets={() => setShowSecretPins((prev) => !prev)}
-            onZoomChange={(next) => setZoom(clampZoom(next))}
-            onResetView={resetViewport}
+            allMaps={allMaps}
+            disputedZones={disputedZones}
+            mapMode={mapMode}
+            draftPoints={draftPoints}
+            newTerritoryName={newTerritoryName}
+            newTerritoryKingdomId={newTerritoryKingdomId}
+            newTerritoryConflict={newTerritoryConflict}
+            selectedPin={selectedPin}
+            selectedTerritory={selectedTerritory}
+            onChangeMode={(next) => {
+              setMapMode(next);
+              if (next !== 'draw_territory') setDraftPoints([]);
+            }}
+            onTerritoryNameChange={setNewTerritoryName}
+            onTerritoryKingdomChange={setNewTerritoryKingdomId}
+            onTerritoryConflictChange={setNewTerritoryConflict}
+            onFinishTerritory={() => void handleFinishTerritory()}
+            onCancelTerritory={() => {
+              setDraftPoints([]);
+              setMapMode('inspect');
+            }}
+            onUpdatePin={(patch) => void updateSelectedPin(patch)}
+            onDeletePin={() => void deleteSelectedPin()}
+            onCreateChildMapForPin={(pin) => void handleCreateChildMapForPin(pin)}
+            onUpdateTerritory={(patch) => void updateSelectedTerritory(patch)}
+            onDeleteTerritory={() => void deleteSelectedTerritory()}
+            onCreateChildMap={(territory) => void handleCreateChildMap(territory)}
+            onNavigateMap={(mapId) => void handleNavigateMap(mapId)}
           />
-        ) : undefined
-      }
-      stageContent={
-        <div key={`${activeTab}-${activeMap.id}`} className="animate-panel-reveal">
-          {activeTab === 'map' && (
-            <InteractiveWorldMap
-              map={activeMap}
-              kingdoms={atlas.kingdoms}
-              disputedZones={disputedZones}
-              mode={mapMode}
+        }
+        sidebarFooter={
+          <div className="grid grid-cols-2 gap-2 p-3.5">
+            <label className="btn-slate flex cursor-pointer items-center justify-center gap-1.5 rounded px-3 py-2 text-xs font-medium">
+              <Upload className="h-3.5 w-3.5" strokeWidth={1.75} />
+              Subir Mapa
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                className="hidden"
+                onChange={(e) => {
+                  void handleUploadMapImage(e.target.files?.[0]);
+                  e.target.value = '';
+                }}
+              />
+            </label>
+            <button
+              type="button"
+              onClick={handleProjectPublicMap}
+              className="btn-brass inline-flex items-center justify-center gap-1.5 rounded px-3 py-2 text-xs font-semibold"
+            >
+              <MonitorPlay className="h-3.5 w-3.5" strokeWidth={1.75} />
+              Proyectar
+            </button>
+          </div>
+        }
+        stageToolbar={
+          activeTab === 'map' ? (
+            <AtlasMapToolbar
+              breadcrumbs={breadcrumbs}
+              activeMap={activeMap}
               zoom={zoom}
-              pan={pan}
               showSecretPins={showSecretPins}
-              selectedPinId={selectedPinId}
-              selectedTerritoryId={selectedTerritoryId}
-              draftPoints={draftPoints}
-              onPanChange={setPan}
-              onZoomStep={(delta) => setZoom((z) => clampZoom(z + delta))}
-              onCanvasClick={(pt) => void handleCanvasClick(pt)}
-              onSelectPin={(id) => {
-                setSelectedPinId(id);
-                setSelectedTerritoryId(null);
-              }}
-              onSelectTerritory={(id) => {
-                setSelectedTerritoryId(id);
-                setSelectedPinId(null);
-              }}
-              onOpenLinkedMap={(mapId) => void handleNavigateMap(mapId)}
+              onNavigateMap={(id) => void handleNavigateMap(id)}
+              onChangeScale={(scale) =>
+                void saveActiveLayer({ ...activeMap, scale }, `Escala cambiada a ${SCALE_LABELS[scale]}.`)
+              }
+              onToggleSecrets={() => setShowSecretPins((prev) => !prev)}
+              onOpenDisplaySettings={() => setDisplayModalOpen(true)}
+              onZoomChange={(next) => setZoom(clampZoom(next))}
+              onResetView={resetViewport}
             />
-          )}
-          {activeTab === 'kingdoms' && (
-            <KingdomsPanel
-              kingdoms={atlas.kingdoms}
-              factions={atlas.factions}
-              locale={locale}
-              onSaveKingdom={handleSaveKingdom}
-              onDeleteKingdom={handleDeleteKingdom}
-            />
-          )}
-          {activeTab === 'factions' && (
-            <FactionsPanel
-              kingdoms={atlas.kingdoms}
-              factions={atlas.factions}
-              locale={locale}
-              onSaveFaction={handleSaveFaction}
-              onDeleteFaction={handleDeleteFaction}
-            />
-          )}
-        </div>
-      }
-    />
+          ) : undefined
+        }
+        stageContent={
+          <div key={`${activeTab}-${activeMap.id}`} className="animate-panel-reveal">
+            {activeTab === 'map' && (
+              <InteractiveWorldMap
+                map={activeMap}
+                kingdoms={atlas.kingdoms}
+                disputedZones={disputedZones}
+                displaySettings={displaySettings}
+                symbolOverrides={symbolOverrides}
+                mode={mapMode}
+                zoom={zoom}
+                pan={pan}
+                showSecretPins={showSecretPins}
+                selectedPinId={selectedPinId}
+                selectedTerritoryId={selectedTerritoryId}
+                draftPoints={draftPoints}
+                onPanChange={setPan}
+                onZoomStep={(delta) => setZoom((z) => clampZoom(z + delta))}
+                onCanvasClick={(pt) => void handleCanvasClick(pt)}
+                onSelectPin={(id) => {
+                  setSelectedPinId(id);
+                  setSelectedTerritoryId(null);
+                }}
+                onSelectTerritory={(id) => {
+                  setSelectedTerritoryId(id);
+                  setSelectedPinId(null);
+                }}
+                onOpenLinkedMap={(mapId) => void handleNavigateMap(mapId)}
+              />
+            )}
+            {activeTab === 'kingdoms' && (
+              <KingdomsPanel
+                kingdoms={atlas.kingdoms}
+                factions={atlas.factions}
+                locale={locale}
+                onSaveKingdom={handleSaveKingdom}
+                onDeleteKingdom={handleDeleteKingdom}
+              />
+            )}
+            {activeTab === 'factions' && (
+              <FactionsPanel
+                kingdoms={atlas.kingdoms}
+                factions={atlas.factions}
+                locale={locale}
+                onSaveFaction={handleSaveFaction}
+                onDeleteFaction={handleDeleteFaction}
+              />
+            )}
+          </div>
+        }
+      />
+
+      <MapDisplaySettingsModal
+        open={displayModalOpen}
+        displaySettings={displaySettings}
+        symbolOverrides={symbolOverrides}
+        onClose={() => setDisplayModalOpen(false)}
+        onSave={handleSaveDisplayAndSymbols}
+      />
+    </>
   );
 }
 
@@ -489,6 +545,7 @@ function AtlasMapToolbar({
   onNavigateMap,
   onChangeScale,
   onToggleSecrets,
+  onOpenDisplaySettings,
   onZoomChange,
   onResetView,
 }: {
@@ -499,6 +556,7 @@ function AtlasMapToolbar({
   readonly onNavigateMap: (mapId: string) => void;
   readonly onChangeScale: (scale: MapScale) => void;
   readonly onToggleSecrets: () => void;
+  readonly onOpenDisplaySettings: () => void;
   readonly onZoomChange: (nextZoom: number) => void;
   readonly onResetView: () => void;
 }) {
@@ -541,8 +599,17 @@ function AtlasMapToolbar({
 
         <button
           type="button"
-          onClick={onToggleSecrets}
+          onClick={onOpenDisplaySettings}
           className="btn-slate ml-1 inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px]"
+        >
+          <SlidersHorizontal className="h-3 w-3 text-[var(--ui-accent)]" />
+          Estilo y Símbolos
+        </button>
+
+        <button
+          type="button"
+          onClick={onToggleSecrets}
+          className="btn-slate inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px]"
         >
           {showSecretPins ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
           {showSecretPins ? 'Secretos visibles' : 'Solo público'}

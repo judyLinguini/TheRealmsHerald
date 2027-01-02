@@ -1,28 +1,20 @@
 import { useRef, useState } from 'react';
-import {
-  Castle,
-  Compass,
-  EyeOff,
-  Flag,
-  Flame,
-  Landmark,
-  Layers,
-  MapPin as MapPinIcon,
-  ShieldAlert,
-  Tent,
-} from 'lucide-react';
+import { Flame, Layers, ShieldAlert } from 'lucide-react';
 import type { ComputedDisputedZone } from '@core/world/polygonGeometry';
 import {
   computePolygonCentroid,
   formatPolygonPointsAttr,
   isTerritoryMarkedConflict,
+  resolvePinSymbolIcon,
+  type MapDisplaySettings,
   type MapPin,
-  type MapPinKind,
   type MapPoint,
+  type MapSymbolIconKey,
   type MapTerritory,
   type WorldKingdom,
   type WorldMapLayer,
 } from '@core/world/worldAtlas';
+import { ATLAS_SYMBOL_ICONS } from './atlasSymbolRegistry';
 
 export type MapInteractionMode = 'inspect' | 'add_pin' | 'draw_territory';
 
@@ -30,6 +22,8 @@ interface InteractiveWorldMapProps {
   readonly map: WorldMapLayer;
   readonly kingdoms: readonly WorldKingdom[];
   readonly disputedZones: readonly ComputedDisputedZone[];
+  readonly displaySettings: MapDisplaySettings;
+  readonly symbolOverrides: Readonly<Record<string, MapSymbolIconKey>>;
   readonly mode: MapInteractionMode;
   readonly zoom: number;
   readonly pan: { readonly x: number; readonly y: number };
@@ -45,15 +39,6 @@ interface InteractiveWorldMapProps {
   readonly onOpenLinkedMap: (mapId: string) => void;
 }
 
-const PIN_ICONS: Record<MapPinKind, typeof MapPinIcon> = {
-  city: Landmark,
-  fortress: Castle,
-  ruin: Compass,
-  landmark: Flag,
-  camp: Tent,
-  secret: EyeOff,
-};
-
 function getKingdomColor(kingdomId: string, kingdoms: readonly WorldKingdom[], fallback: string): string {
   return kingdoms.find((k) => k.id === kingdomId)?.color ?? fallback;
 }
@@ -62,6 +47,8 @@ export function InteractiveWorldMap({
   map,
   kingdoms,
   disputedZones,
+  displaySettings,
+  symbolOverrides,
   mode,
   zoom,
   pan,
@@ -135,7 +122,13 @@ export function InteractiveWorldMap({
     ? map.pins
     : map.pins.filter((pin) => pin.isPublic && pin.kind !== 'secret');
 
-  const markerScale = Number((1 / Math.max(0.75, Math.sqrt(zoom))).toFixed(3));
+  // Inverse-zoom compensation keeps symbols & labels at coherent screen size at any zoom level
+  const invZoom = 1 / Math.max(0.5, zoom);
+  const pinScale = Number((invZoom * displaySettings.pinScale).toFixed(4));
+  const labelScale = Number((invZoom * displaySettings.labelScale).toFixed(4));
+  const relativePinLabelScale = Number(
+    (displaySettings.labelScale / Math.max(0.5, displaySettings.pinScale)).toFixed(3),
+  );
   const viewportCursor =
     mode !== 'inspect' ? 'cursor-crosshair' : isPanning ? 'cursor-grabbing' : 'cursor-grab';
 
@@ -157,7 +150,6 @@ export function InteractiveWorldMap({
         }}
         className="relative aspect-[16/10] w-[92%] max-w-[1100px] overflow-hidden rounded-md border border-[var(--ui-border-strong)] bg-[#1f1b16] shadow-2xl"
       >
-        {/* Background Map Image or Cartographic Grid */}
         {map.imageUrl ? (
           <img
             src={map.imageUrl}
@@ -176,7 +168,6 @@ export function InteractiveWorldMap({
           />
         )}
 
-        {/* Territories, Conflict Areas & Auto-Detected Disputed Overlaps SVG */}
         <svg
           viewBox="0 0 100 100"
           preserveAspectRatio="none"
@@ -208,6 +199,7 @@ export function InteractiveWorldMap({
               key={territory.id}
               territory={territory}
               color={getKingdomColor(territory.kingdomId, kingdoms, territory.color)}
+              baseOpacity={displaySettings.territoryOpacity}
               isSelected={selectedTerritoryId === territory.id}
               interactive={mode === 'inspect'}
               onSelect={() => onSelectTerritory(territory.id)}
@@ -219,7 +211,6 @@ export function InteractiveWorldMap({
             />
           ))}
 
-          {/* Automatically computed Kingdom overlap disputed territories */}
           {disputedZones.map((zone) => (
             <g key={zone.id} className="pointer-events-none">
               {zone.polygons.map((poly, idx) => (
@@ -258,81 +249,57 @@ export function InteractiveWorldMap({
           ))}
         </svg>
 
-        {/* Territory & Conflict Labels */}
-        {map.territories.map((territory) => {
-          const center = computePolygonCentroid(territory.points);
-          const conflict = isTerritoryMarkedConflict(territory);
-          return (
-            <button
+        {displaySettings.showTerritoryLabels &&
+          map.territories.map((territory) => (
+            <TerritoryLabelChip
               key={`lbl-${territory.id}`}
-              type="button"
-              onClick={(e) => {
-                if (mode !== 'inspect') return;
-                e.stopPropagation();
-                onSelectTerritory(territory.id);
-              }}
-              onDoubleClick={(e) => {
-                if (mode !== 'inspect' || !territory.linkedMapId) return;
-                e.stopPropagation();
-                onOpenLinkedMap(territory.linkedMapId);
-              }}
+              territory={territory}
+              labelScale={labelScale}
+              displaySettings={displaySettings}
+              interactive={mode === 'inspect'}
+              onSelect={() => onSelectTerritory(territory.id)}
+              onOpenLinkedMap={onOpenLinkedMap}
+            />
+          ))}
+
+        {displaySettings.showTerritoryLabels &&
+          disputedZones.map((zone) => (
+            <div
+              key={`disp-lbl-${zone.id}`}
               style={{
-                left: `${center.x}%`,
-                top: `${center.y}%`,
-                transform: `translate(-50%, -50%) scale(${markerScale})`,
+                left: `${zone.centroid.x}%`,
+                top: `${zone.centroid.y}%`,
+                transform: `translate(-50%, -50%) scale(${labelScale})`,
+                opacity: displaySettings.labelOpacity,
+                backgroundColor: `rgba(38, 28, 15, ${displaySettings.labelBgOpacity})`,
               }}
-              className={`absolute whitespace-nowrap rounded px-2 py-0.5 text-[10px] font-semibold tracking-wide shadow ${
-                conflict
-                  ? 'border border-[#e0524c] bg-[#2f1312]/90 text-[#f8b8b4]'
-                  : 'border border-[var(--ui-border-strong)] bg-[#171512]/85 text-[var(--ui-text)]'
-              }`}
+              className="pointer-events-none absolute whitespace-nowrap rounded border border-dashed border-[#f0a83c] px-2 py-0.5 text-[11px] font-semibold text-[#f5ca7d] shadow [text-shadow:0_1px_3px_rgba(0,0,0,0.9)]"
             >
-              {conflict && <Flame className="mr-1 inline h-3 w-3 text-[#e0524c]" strokeWidth={1.75} />}
-              {territory.name}
-              {territory.linkedMapId && (
-                <Layers
-                  className="ml-1 inline h-3 w-3 text-[var(--ui-accent)]"
-                  strokeWidth={1.75}
-                />
-              )}
-            </button>
-          );
-        })}
+              <ShieldAlert className="mr-1 inline h-3 w-3 text-[#f0a83c]" strokeWidth={1.75} />
+              Disputa: {zone.kingdomNames[0]} ↔ {zone.kingdomNames[1]}
+            </div>
+          ))}
 
-        {/* Auto-Computed Disputed Territory Overlap Badges */}
-        {disputedZones.map((zone) => (
-          <div
-            key={`disp-lbl-${zone.id}`}
-            style={{
-              left: `${zone.centroid.x}%`,
-              top: `${zone.centroid.y}%`,
-              transform: `translate(-50%, -50%) scale(${markerScale})`,
-            }}
-            className="pointer-events-none absolute whitespace-nowrap rounded border border-dashed border-[#f0a83c] bg-[#261c0f]/92 px-2 py-0.5 text-[10px] font-semibold text-[#f5ca7d] shadow"
-          >
-            <ShieldAlert className="mr-1 inline h-3 w-3 text-[#f0a83c]" strokeWidth={1.75} />
-            Disputa: {zone.kingdomNames[0]} ↔ {zone.kingdomNames[1]}
-          </div>
-        ))}
-
-        {/* Interactive Location Pins */}
         {visiblePins.map((pin) => (
           <MapPinMarker
             key={pin.id}
             pin={pin}
+            iconKey={resolvePinSymbolIcon(pin, symbolOverrides)}
             color={getKingdomColor(pin.kingdomId, kingdoms, '#c28a3a')}
-            markerScale={markerScale}
+            pinScale={pinScale}
+            relativeLabelScale={relativePinLabelScale}
+            displaySettings={displaySettings}
             isSelected={selectedPinId === pin.id}
             interactive={mode === 'inspect'}
             onSelect={() => onSelectPin(pin.id)}
+            onOpenLinkedMap={onOpenLinkedMap}
           />
         ))}
       </div>
 
-      {/* Subtle cartographic pan/zoom hint */}
       <div className="pointer-events-none absolute right-3 bottom-3 rounded border border-[var(--ui-border)] bg-[#141210]/85 px-2.5 py-1 font-mono-tech text-[10px] text-[var(--ui-text-muted)]">
         {mode === 'inspect'
-          ? 'Arrastra para desplazar · Rueda para zoom · Doble clic en área con submapa'
+          ? 'Arrastra para desplazar · Rueda para zoom · Doble clic en pin o área con submapa'
           : mode === 'add_pin'
             ? 'Haz clic sobre el mapa para colocar el pin'
             : 'Haz clic en el mapa para trazar los vértices del área'}
@@ -344,6 +311,7 @@ export function InteractiveWorldMap({
 function TerritoryPolygonSvg({
   territory,
   color,
+  baseOpacity,
   isSelected,
   interactive,
   onSelect,
@@ -351,18 +319,20 @@ function TerritoryPolygonSvg({
 }: {
   readonly territory: MapTerritory;
   readonly color: string;
+  readonly baseOpacity: number;
   readonly isSelected: boolean;
   readonly interactive: boolean;
   readonly onSelect: () => void;
   readonly onDoubleClick: () => void;
 }) {
   const conflict = isTerritoryMarkedConflict(territory);
+  const selectedOpacity = Math.min(0.75, baseOpacity + 0.14);
   return (
     <g className={interactive ? 'pointer-events-auto cursor-pointer' : 'pointer-events-none'}>
       <polygon
         points={formatPolygonPointsAttr(territory.points)}
         fill={conflict ? 'url(#trh-conflict-hatch)' : color}
-        fillOpacity={conflict ? 0.88 : isSelected ? 0.34 : 0.22}
+        fillOpacity={conflict ? 0.88 : isSelected ? selectedOpacity : baseOpacity}
         stroke={conflict ? '#e0524c' : color}
         strokeWidth={isSelected ? '0.85' : '0.45'}
         strokeDasharray={conflict ? '1.6 1.0' : undefined}
@@ -381,22 +351,27 @@ function TerritoryPolygonSvg({
   );
 }
 
-function MapPinMarker({
-  pin,
-  color,
-  markerScale,
-  isSelected,
+function TerritoryLabelChip({
+  territory,
+  labelScale,
+  displaySettings,
   interactive,
   onSelect,
+  onOpenLinkedMap,
 }: {
-  readonly pin: MapPin;
-  readonly color: string;
-  readonly markerScale: number;
-  readonly isSelected: boolean;
+  readonly territory: MapTerritory;
+  readonly labelScale: number;
+  readonly displaySettings: MapDisplaySettings;
   readonly interactive: boolean;
   readonly onSelect: () => void;
+  readonly onOpenLinkedMap: (mapId: string) => void;
 }) {
-  const Icon = PIN_ICONS[pin.kind];
+  const center = computePolygonCentroid(territory.points);
+  const conflict = isTerritoryMarkedConflict(territory);
+  const bg = conflict
+    ? `rgba(47, 19, 18, ${displaySettings.labelBgOpacity})`
+    : `rgba(23, 21, 18, ${displaySettings.labelBgOpacity})`;
+
   return (
     <button
       type="button"
@@ -405,10 +380,74 @@ function MapPinMarker({
         e.stopPropagation();
         onSelect();
       }}
+      onDoubleClick={(e) => {
+        if (!interactive || !territory.linkedMapId) return;
+        e.stopPropagation();
+        onOpenLinkedMap(territory.linkedMapId);
+      }}
+      style={{
+        left: `${center.x}%`,
+        top: `${center.y}%`,
+        transform: `translate(-50%, -50%) scale(${labelScale})`,
+        opacity: displaySettings.labelOpacity,
+        backgroundColor: bg,
+      }}
+      className={`absolute whitespace-nowrap rounded px-2 py-0.5 text-[11px] font-semibold tracking-wide shadow [text-shadow:0_1px_3px_rgba(0,0,0,0.9)] ${
+        conflict
+          ? 'border border-[#e0524c]/80 text-[#f8b8b4]'
+          : 'border border-[var(--ui-border-strong)]/80 text-[var(--ui-text)]'
+      }`}
+    >
+      {conflict && <Flame className="mr-1 inline h-3 w-3 text-[#e0524c]" strokeWidth={1.75} />}
+      {territory.name}
+      {territory.linkedMapId && (
+        <Layers className="ml-1 inline h-3 w-3 text-[var(--ui-accent)]" strokeWidth={1.75} />
+      )}
+    </button>
+  );
+}
+
+function MapPinMarker({
+  pin,
+  iconKey,
+  color,
+  pinScale,
+  relativeLabelScale,
+  displaySettings,
+  isSelected,
+  interactive,
+  onSelect,
+  onOpenLinkedMap,
+}: {
+  readonly pin: MapPin;
+  readonly iconKey: MapSymbolIconKey;
+  readonly color: string;
+  readonly pinScale: number;
+  readonly relativeLabelScale: number;
+  readonly displaySettings: MapDisplaySettings;
+  readonly isSelected: boolean;
+  readonly interactive: boolean;
+  readonly onSelect: () => void;
+  readonly onOpenLinkedMap: (mapId: string) => void;
+}) {
+  const Icon = ATLAS_SYMBOL_ICONS[iconKey];
+  return (
+    <button
+      type="button"
+      onClick={(e) => {
+        if (!interactive) return;
+        e.stopPropagation();
+        onSelect();
+      }}
+      onDoubleClick={(e) => {
+        if (!interactive || !pin.linkedMapId) return;
+        e.stopPropagation();
+        onOpenLinkedMap(pin.linkedMapId);
+      }}
       style={{
         left: `${pin.x}%`,
         top: `${pin.y}%`,
-        transform: `translate(-50%, -100%) scale(${markerScale})`,
+        transform: `translate(-50%, -100%) scale(${pinScale})`,
         transformOrigin: 'bottom center',
       }}
       className={`group absolute flex flex-col items-center ${
@@ -417,15 +456,33 @@ function MapPinMarker({
     >
       <span
         style={{ borderColor: isSelected ? '#e8b96a' : color }}
-        className={`flex h-7 w-7 items-center justify-center rounded-full border-2 bg-[#171512]/90 shadow-lg transition-transform duration-250 ${
+        className={`relative flex h-7 w-7 items-center justify-center rounded-full border-2 bg-[#171512]/92 shadow-lg transition-transform duration-200 ${
           isSelected ? 'scale-110 text-[#e8b96a]' : 'text-[var(--ui-text)] group-hover:scale-105'
         }`}
       >
         <Icon className="h-3.5 w-3.5" strokeWidth={1.75} />
+        {pin.linkedMapId && (
+          <span
+            title="Tiene submapa vinculado (doble clic para entrar)"
+            className="absolute -top-1 -right-1 flex h-3.5 w-3.5 items-center justify-center rounded-full border border-[#141210] bg-[var(--ui-accent)] text-[#141210]"
+          >
+            <Layers className="h-2 w-2" strokeWidth={2.2} />
+          </span>
+        )}
       </span>
-      <span className="mt-1 whitespace-nowrap rounded bg-[#141210]/90 px-1.5 py-0.5 text-[10px] font-semibold text-[var(--ui-text)] shadow">
-        {pin.label}
-      </span>
+      {displaySettings.showPinLabels && (
+        <span
+          style={{
+            opacity: displaySettings.labelOpacity,
+            backgroundColor: `rgba(20, 18, 16, ${displaySettings.labelBgOpacity})`,
+            transform: `scale(${relativeLabelScale})`,
+            transformOrigin: 'top center',
+          }}
+          className="mt-1 whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] font-semibold text-[var(--ui-text)] shadow [text-shadow:0_1px_3px_rgba(0,0,0,0.95)]"
+        >
+          {pin.label}
+        </span>
+      )}
     </button>
   );
 }
